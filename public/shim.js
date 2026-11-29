@@ -106,6 +106,49 @@
     },
   });
 
+  /* ---------- AI preko agenta (zamena za "sample") ---------- */
+  // Svaki AI poziv postaje zahtev u kolekciji "ai"; server pokreće agenta, a mi čekamo njegov odgovor.
+  const AI_TIMEOUT_MS = 8 * 60 * 1000;
+  function currentView() { try { const c = document.getElementById("ai-ctx"); if (c && c.textContent) return c.textContent.replace(/^Kartica:\s*/, "").slice(0, 40); return (location.hash || "").replace(/^#\/?/, "").split(/[/?]/)[0] || ""; } catch (_) { return ""; } }
+  async function agentRequest(format, input, opts = {}) {
+    const signal = opts.signal;
+    if (signal && signal.aborted) throw err("cancelled", "Zaustavljeno");
+    const { id } = await api("POST", "/api/ai/request", { format, input, kartica: currentView() });
+    const started = Date.now();
+    return new Promise((resolve, reject) => {
+      let done = false, timer = null;
+      const finish = (fn, v) => { if (done) return; done = true; clearInterval(timer); stop(); if (signal) signal.removeEventListener("abort", onAbort); fn(v); };
+      const onAbort = () => {
+        api("POST", "/api/write", { ops: [{ op: "merge", path: "ai/" + id, data: { status: "otkazano" } }] }).catch(() => {});
+        finish(reject, err("cancelled", "Zaustavljeno"));
+      };
+      if (signal) signal.addEventListener("abort", onAbort);
+      const check = async () => {
+        if (done) return;
+        if (Date.now() - started > AI_TIMEOUT_MS) return finish(reject, err("timeout", "Agent nije odgovorio za 8 minuta. Pokušaj ponovo."));
+        let d; try { d = await api("GET", "/api/doc/ai/" + enc(id)); } catch (_) { return; }
+        if (!d.exists) return;
+        const x = d.data || {};
+        if (x.status === "greska") return finish(reject, err("agent_error", x.greska || "Agent nije uspeo."));
+        if (x.status !== "gotovo") return;
+        if (format === "json") {
+          if (x.rezultat && typeof x.rezultat === "object") return finish(resolve, x.rezultat);
+          const t = typeof x.odgovor === "string" ? x.odgovor : "";
+          try { return finish(resolve, JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g, ""))); }
+          catch (_) { const e = err("invalid_json", "Odgovor nije JSON"); e.text = t; return finish(reject, e); }
+        }
+        const text = typeof x.odgovor === "string" ? x.odgovor : (x.rezultat ? JSON.stringify(x.rezultat) : "");
+        finish(resolve, { text });
+      };
+      // odgovor stiže preko uživo osvežavanja kolekcije "ai"; provera na 5 s je rezerva
+      const stop = subscribe("ai", async () => null, () => check(), null);
+      timer = setInterval(check, 5000);
+    });
+  }
+  const sampleFn = (input, opts) => agentRequest("text", input, opts);
+  sampleFn.json = (input, opts) => agentRequest("json", input, opts);
+  const sample = Object.freeze(sampleFn);
+
   window.claude = Object.freeze({
     use: async name => {
       if (name === "db") { const me = await mePromise; return me ? db : null; }
@@ -115,7 +158,8 @@
         const me = await mePromise; if (!me) return null;
         return Object.freeze({ name: me.name, email: me.email, role: me.role, can: async perm => (perm === "data.write" ? anyWrite(me.perms) : true) });
       }
-      return null; // sample (AI asistent) – za sada isključen
+      if (name === "sample") { const me = await mePromise; return me && me.ai ? sample : null; }
+      return null;
     },
   });
 
@@ -125,7 +169,7 @@
   #gx-user>button{display:flex;align-items:center;gap:8px;max-width:192px;padding:5px 10px 5px 5px;border-radius:20px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#e5e7eb;cursor:pointer;font:inherit}
   #gx-user>button i{font-style:normal;width:26px;height:26px;flex:none;border-radius:50%;background:#e5e7eb;color:#111827;display:grid;place-items:center;font-weight:700;font-size:11px}
   #gx-user>button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  @media (max-width:800px){#gx-user{left:auto;right:14px;bottom:14px}#gx-user>button span{display:none}#gx-user>button{padding:4px;background:#111827;box-shadow:0 2px 10px rgba(0,0,0,.25)}#gx-menu{left:auto!important;right:0}}
+  @media (max-width:800px){#gx-user{left:14px;right:auto;bottom:14px}#gx-user>button span{display:none}#gx-user>button{padding:4px;background:#111827;box-shadow:0 2px 10px rgba(0,0,0,.25)}#gx-menu{left:0!important;right:auto}}
   #gx-menu{position:absolute;left:0;bottom:46px;min-width:210px;background:#fff;border:1px solid #e3e5e8;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:6px}
   #gx-menu .who{padding:8px 10px 10px;border-bottom:1px solid #eef0f2;margin-bottom:4px}
   #gx-menu .who b{display:block;color:#111}#gx-menu .who span{color:#6b7280;font-size:12px}

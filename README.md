@@ -93,6 +93,12 @@ docker compose exec app node server/cli.js import /data/import.json   # uvoz pod
 
 **Posle ažuriranja AnythingMCP-a** (ako `git pull` vrati njihov Caddyfile): ponovo `bash /opt/gardex-dashboard/deploy/install.sh` (ne dira postojeće podatke ni korisnike).
 
+## AI asistent (preko agenta)
+
+Asistent na svakoj kartici, „Napiši ponovo“ i „AI piše oglase“ ne zovu AI direktno: dashboard upiše zahtev u kolekciju `ai`, server odmah pokrene zakazani zadatak **Gardex asistent** preko njegovog API okidača, agent upiše odgovor (obično 1–2 minuta), a izmene se primenjuju tek na klik **Primeni**. Radi preko claude.ai pretplate, bez posebnog API ključa.
+
+Podešavanje (jednom): claude.ai/code/routines → Gardex asistent → Add another trigger → API → Generate token. URL i token u `.env` kao `AGENT_FIRE_URL=` i `AGENT_FIRE_TOKEN=`, pa `docker compose up -d`. Bez njih dugme asistenta se ne prikazuje. Stari zahtevi (>7 dana) se brišu automatski.
+
 ## MCP za agente
 
 Zakazani zadaci u Claude-u koriste konektor **Gardex baza** (adresa iz install.sh). Alati:
