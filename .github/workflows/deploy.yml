@@ -31,7 +31,15 @@ jobs:
           HOST_KEY: ${{ secrets.SERVER_HOST_KEY }}
         run: |
           mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          # Ključ može biti u jednom redu (base64) ili u običnom obliku (BEGIN/END)
+          K="$(printf '%s' "$SSH_KEY" | tr -d '\r')"
+          if printf '%s' "$K" | grep -q 'BEGIN OPENSSH PRIVATE KEY'; then
+            printf '%s\n' "$K" | sed 's/[[:space:]]*$//' > ~/.ssh/deploy
+          else
+            printf '%s' "$K" | tr -d ' \n\t' | base64 -d > ~/.ssh/deploy
+          fi
+          chmod 600 ~/.ssh/deploy
+          ssh-keygen -y -f ~/.ssh/deploy > /dev/null || { echo "SERVER_SSH_KEY nije ispravan ključ. Na serveru pokreni: base64 -w0 ~/.ssh/github_deploy ; i taj jedan red stavi u Secret SERVER_SSH_KEY."; exit 1; }
           if [ -n "$HOST_KEY" ]; then printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts; else ssh-keyscan -H "$HOST" > ~/.ssh/known_hosts; fi
 
       - name: Prenos fajlova

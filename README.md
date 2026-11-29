@@ -46,10 +46,10 @@ apt-get install -y rsync
 mkdir -p /opt/gardex-dashboard
 ssh-keygen -t ed25519 -f ~/.ssh/github_deploy -N "" -C github-deploy
 cat ~/.ssh/github_deploy.pub >> ~/.ssh/authorized_keys
-cat ~/.ssh/github_deploy
+base64 -w0 ~/.ssh/github_deploy; echo
 ```
 
-Poslednja komanda ispiše privatni ključ (od `-----BEGIN` do `END-----`). Kopiraj ga **samo u GitHub** (korak 2), nikome ga ne šalji i ne lepi ga u čet.
+Poslednja komanda ispiše privatni ključ u jednom dugom redu. Kopiraj ga **samo u GitHub** (korak 2), nikome ga ne šalji i ne lepi ga u čet.
 
 ### 2. Na GitHub-u: repo → Settings → Secrets and variables → Actions → New repository secret
 
