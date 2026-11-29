@@ -511,6 +511,89 @@ function create({ store, auth, Auth, readBody, send, fail }) {
     }
   }
 
+  /* ---------------- Kontakti iz Gmail-a (pošiljaoci i primaoci) → kolekcija contacts ---------------- */
+  const FREEMAIL = /^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|aol|gmx|web|t-online|freenet|arcor|yandex|mail|inbox|abv|seznam|centrum|wp|o2|onet|interia|libero|virgilio|tiscali|alice|orange|free|laposte|wanadoo|siol|t-2|amis|telemach|hi|eunet|sbb|open|mts|net|email|protonmail|proton|zoho|gmx-topmail|bluewin|hispeed|aon|chello|a1|tele2)\./i;
+  const SKIP_ADDR = /(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounce|notification|notifications|newsletter|news@|info@mailchimp|calendar-|alerts?@|automated|support@google|@google\.com|@accounts\.google|@facebookmail|@linkedin|@youtube|@paypal|@amazon|@apple\.com|@microsoft|@mailchimp|@sendgrid|@hubspot|unsubscribe|daemon|@docs\.google|drive-shares|invitations?@)/i;
+  const COMPANY_RE = /\b(GmbH|d\.\s?o\.\s?o\.|doo|s\.\s?p\.|Sp\.?\s?z\s?o\.?\s?o\.?|S\.?R\.?L\.?|S\.?r\.?l\.?|Ltd\.?|LLC|AG|KG|e\.K\.|OHG|BV|B\.V\.|NV|SAS|SARL|S\.A\.|SpA|S\.p\.A\.|Kft\.?|s\.r\.o\.|a\.s\.|AB|ApS|AS|Oy|OÜ|UAB|SIA|d\.d\.|j\.d\.o\.o\.|Logisti\w*|Spedition|Transport\w*|Trans\b|Cargo|Freight|Speditions?)\b/i;
+  function parseAddrs(h) {
+    const out = []; if (!h) return out;
+    const re = /(?:"?([^"<,]*?)"?\s*<([^<>\s,]+@[^<>\s,]+)>|([^\s<>,;"]+@[^\s<>,;"]+))/g; let m;
+    while ((m = re.exec(h))) { const email = (m[2] || m[3] || "").toLowerCase().replace(/[.)>]+$/, ""); const name = (m[1] || "").replace(/\s+/g, " ").replace(/^'+|'+$/g, "").trim(); if (/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) out.push({ email, name }); }
+    return out;
+  }
+  const companyOf = (name, email) => {
+    if (name && COMPANY_RE.test(name)) { const part = name.split(/\s+[|–-]\s+|\s*\|\s*/).find(x => COMPANY_RE.test(x)); return (part || name).trim(); }
+    const dom = email.split("@")[1] || "";
+    if (FREEMAIL.test(dom)) return "";
+    const label = dom.split(".").slice(0, -1).filter(x => !/^(mail|email|post|office|www)$/i.test(x)).pop() || dom.split(".")[0];
+    return label.split(/[-_]/).map(w => w ? w[0].toUpperCase() + w.slice(1) : w).join(" ");
+  };
+  let cImp = { status: "idle" };
+  async function contactsImport({ months = 12, both = true } = {}, who) {
+    if (!googleOn()) throw new ToolErr("server_not_connected", "Google nalog nije povezan na serveru.", 503);
+    if (cImp.status === "running") return cImp;
+    cImp = { status: "running", startedAt: new Date().toISOString(), months, scanned: 0, total: 0, found: 0, added: 0, updated: 0, by: who };
+    (async () => {
+      try {
+        const own = new Set([getS("google_email"), getS("google2_email"), "planetglobaltransport@gmail.com", "info.planetglobal@gmail.com", "invoiceplanetglobal@gmail.com", "planetglobal.dispo@gmail.com"].filter(Boolean).map(x => x.toLowerCase()));
+        const slots = [""].concat(both && slotOn("2") ? ["2"] : []);
+        const agg = new Map();
+        const add = (a, dir, ms) => {
+          if (own.has(a.email) || SKIP_ADDR.test(a.email)) return;
+          const x = agg.get(a.email) || { email: a.email, names: {}, sent: 0, recv: 0, first: ms, last: ms };
+          if (a.name && !a.name.includes("@")) x.names[a.name] = (x.names[a.name] || 0) + 1;
+          x[dir]++; x.first = Math.min(x.first, ms); x.last = Math.max(x.last, ms); agg.set(a.email, x);
+        };
+        for (const slot of slots) {
+          const ids = []; let pageToken = "";
+          do {
+            const q = new URLSearchParams({ q: `newer_than:${Math.max(1, Math.min(60, +months || 12))}m -in:chats -category:promotions -category:social`, maxResults: "500" }); if (pageToken) q.set("pageToken", pageToken);
+            const r = await gfetch(`${GM}/messages?${q}`, {}, slot);
+            for (const m of r.messages || []) ids.push(m.id);
+            pageToken = r.nextPageToken || "";
+          } while (pageToken && ids.length < 8000);
+          cImp.total += ids.length;
+          await pool(ids, 6, async id => {
+            try {
+              const m = await gfetch(`${GM}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence&metadataHeaders=Auto-Submitted`, {}, slot);
+              const H = n => hdr(m.payload, n), ms = +m.internalDate || Date.now();
+              const bulk = H("List-Unsubscribe") || /bulk|list|junk/i.test(H("Precedence")) || /auto-/i.test(H("Auto-Submitted"));
+              if ((m.labelIds || []).includes("SENT")) for (const a of [...parseAddrs(H("To")), ...parseAddrs(H("Cc"))]) add(a, "sent", ms);
+              else if (!bulk) for (const a of [...parseAddrs(H("From")), ...parseAddrs(H("Reply-To"))]) add(a, "recv", ms);
+            } catch (e) { if (e.code === "needs_reauth") throw e; }
+            cImp.scanned++;
+          });
+        }
+        cImp.found = agg.size;
+        // tip po poslovima i turama
+        const jobs = docsOf("jobs"), trips = docsOf("trips");
+        const carriers = new Set(jobs.map(j => String(j.carrier?.email || "").toLowerCase()).filter(Boolean));
+        const clients = new Set([...jobs, ...trips].map(j => String(j.client?.email || "").toLowerCase()).filter(Boolean));
+        const existing = docsOf("contacts"); const byMail = new Map(existing.filter(c => c.email).map(c => [c.email.toLowerCase(), c]));
+        const ops = [], now = new Date().toISOString();
+        for (const x of agg.values()) {
+          const name = Object.entries(x.names).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+          const company = companyOf(name, x.email), personal = !name ? "" : !COMPANY_RE.test(name) ? name : (name.split(/\s+[|–-]\s+|\s*\|\s*/).find(p2 => p2 && !COMPANY_RE.test(p2)) || "").trim();
+          const type = carriers.has(x.email) ? "prevoznik" : clients.has(x.email) ? "klijent" : "kontakt";
+          const mail = { mailSent: x.sent, mailRecv: x.recv, mailCount: x.sent + x.recv, firstMail: new Date(x.first).toISOString().slice(0, 10), lastMail: new Date(x.last).toISOString().slice(0, 10) };
+          const c = byMail.get(x.email);
+          if (c) {
+            const upd = { ...mail };
+            if (!c.company && company) upd.company = company; if (!c.name && personal) upd.name = personal;
+            if (!c.type) upd.type = type; if (!c.source) upd.source = "gmail";
+            ops.push({ op: "merge", path: "contacts/" + c.id, data: upd }); cImp.updated++;
+          } else {
+            const id = ("c-" + x.email).replace(/[^a-z0-9@._+-]/g, "-").replace(/-+/g, "-").slice(0, 120);
+            ops.push({ op: "set", path: "contacts/" + id, data: { company, name: personal, email: x.email, type, onList: false, everyH: 48, lastAsked: "", jobs: 0, source: "gmail", createdAt: now, ...mail } }); cImp.added++;
+          }
+        }
+        for (let i = 0; i < ops.length; i += 150) store.write(ops.slice(i, i + 150), "gmail-kontakti");
+        cImp.status = "done"; cImp.doneAt = new Date().toISOString();
+      } catch (e) { console.error("Kontakti iz Gmail-a:", e.message); cImp.status = "error"; cImp.error = e.message; }
+    })();
+    return cImp;
+  }
+
   /* ---------------- rute /api/pg/* ---------------- */
   async function route(req, res, p, m, user, url) {
     try {
@@ -560,6 +643,12 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         const b = await readBody(req, 1000);
         return send(res, 200, await report(String(b.month || ljDate().slice(0, 7)), user.email));
       }
+      if (m === "POST" && p === "/api/pg/contacts-import") {
+        if (!can(user, "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+        const b = await readBody(req, 1000);
+        return send(res, 200, await contactsImport({ months: +b.months || 12, both: b.both !== false }, user.email));
+      }
+      if (m === "GET" && p === "/api/pg/contacts-import") return send(res, 200, cImp);
       if (m === "POST" && p === "/api/pg/invoice-sync") {
         if (!can(user, "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
         return send(res, 200, await invoiceSync(user.email));

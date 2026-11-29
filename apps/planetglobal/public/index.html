@@ -1885,15 +1885,37 @@ async function importAll() {
 const MAIL_SUBJ = 'Nove ture? / New loads? – PLANET GLOBAL';
 const MAIL_DEF = 'Pozdravljeni / Hello / Guten Tag{ime},\n\nimate kakšen nov prevoz, pri katerem vam lahko pomagamo? Imamo proste kombije in kamione po vsej Evropi.\nDo you have any new loads we can help you with? We have free vans and trucks all over Europe.\nHaben Sie neue Ladungen, bei denen wir Ihnen helfen können?\n\nLep pozdrav / Best regards,\nDusan Renovčević\nPLANET GLOBAL d.o.o. · Tel. +386 70 990-111 · Info.planetglobal@gmail.com';
 let cq = '', cf = 'all';
+async function gmailContacts() {
+  showOv(`<div class="mh"><h2>Kontakti iz Gmail-a</h2><button id="x">✕</button></div>
+  <p>Server pregleda mejlove koje ste <b>poslali</b> i <b>primili</b> i upisuje svaku adresu u imenik: ime, firmu (iz potpisa imena ili domena mejla), broj mejlova i datum zadnjeg mejla. Preskaču se newsletteri, reklame i automatske poruke (no-reply). Postojeći kontakti se ne brišu, samo se dopunjuju.</p>
+  <div class="fg"><label class="f">Period<select id="gm"><option value="6">zadnjih 6 meseci</option><option value="12" selected>zadnjih 12 meseci</option><option value="24">zadnje 2 godine</option><option value="60">zadnjih 5 godina</option></select></label>
+  <label class="f" style="display:flex;gap:8px;align-items:center;margin-top:22px"><input type="checkbox" id="gb" checked style="width:22px;height:22px"> i invoice mejl (ako je povezan)</label></div>
+  <p class="note">Novi kontakti se ne stavljaju sami na mailing listu. To birate vi (filter „Ostali iz mejla“, pa „Prikazane na mailing listu“ ili kvačica po kontaktu).</p>
+  <div class="act"><button id="x2">Otkaži</button><button class="pri" id="go">Pokreni uvoz</button></div><p id="gst" class="note"></p>`);
+  $('#x').onclick = $('#x2').onclick = hideOv;
+  $('#go').onclick = async e => {
+    e.target.disabled = true;
+    try { await api('/api/pg/contacts-import', {months: +$('#gm').value, both: $('#gb').checked}); } catch (er) { $('#gst').textContent = 'Nije pokrenuto: ' + er.message; e.target.disabled = false; return; }
+    const tick = async () => {
+      let r; try { r = await (await fetch('/api/pg/contacts-import')).json(); } catch (er) { return setTimeout(tick, 3000); }
+      if (!$('#gst')) return;
+      if (r.status === 'running') { $('#gst').innerHTML = `<span class="spin"></span>Pregledano ${r.scanned} od ${r.total || '…'} mejlova…`; return setTimeout(tick, 2500); }
+      if (r.status === 'error') { $('#gst').textContent = 'Greška: ' + (r.error || ''); e.target.disabled = false; return; }
+      $('#gst').innerHTML = `<b>Gotovo.</b> Pregledano ${r.scanned} mejlova, pronađeno ${r.found} adresa: <b>${r.added} novih</b> kontakata, ${r.updated} dopunjeno.`;
+      e.target.textContent = 'Zatvori'; e.target.disabled = false; e.target.onclick = hideOv;
+    };
+    tick();
+  };
+}
 function viewKontakti() {
   const tpl = S.meta.mailTpl || MAIL_DEF;
   const list = S.contacts.filter(c => (cf === 'all' || (cf === 'list' ? c.onList : (c.type || '').includes(cf))) && (!cq || [c.company, c.email, c.name].join(' ').toLowerCase().includes(cq.toLowerCase()))).sort((a, b) => (a.company || '').localeCompare(b.company || '', 'sl'));
   const dueNow = S.contacts.filter(c => c.onList && c.email && nextDue(c) <= today());
-  return `<div class="top"><h1>Kontakti i mailing lista</h1><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="imp">Uvezi iz svih naloga</button><button id="addc">+ Kontakt</button><button id="xlc">Izvoz (.xlsx)</button></div></div>
+  return `<div class="top"><h1>Kontakti i mailing lista</h1><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="gimp" class="pri">Uvezi iz Gmail-a</button><button id="imp">Uvezi iz svih naloga</button><button id="addc">+ Kontakt</button><button id="xlc">Izvoz (.xlsx)</button></div></div>
   <div class="figs"><div><span>Kontakata</span><div class="fig-n">${S.contacts.length}</div></div><div><span>Klijenti</span><div class="fig-n">${S.contacts.filter(c => (c.type || '').includes('klijent')).length}</div></div><div><span>Prevoznici</span><div class="fig-n">${S.contacts.filter(c => (c.type || '').includes('prevoznik')).length}</div></div><div><span>Na mailing listi</span><div class="fig-n">${S.contacts.filter(c => c.onList).length}</div></div><div><span>Danas na redu za upit</span><div class="fig-n ${dueNow.length ? 'hot' : ''}">${dueNow.length}</div></div></div>
   <div class="grid2"><div class="card"><h2>Danas na redu: ${dueNow.length}</h2>${dueNow.length ? `<p style="margin:0 0 10px">${dueNow.map(c => esc(c.company || c.email)).join(', ')}</p><div class="act" style="justify-content:flex-start"><button id="cpb">Kopiraj adrese (BCC)</button><button id="cpt">Kopiraj tekst</button><button class="pri" id="sent">Označi kao poslato</button></div><p class="note">Slanje iz sistema još nije uključeno: kopirajte adrese u BCC i tekst u svoj email, pa označite kao poslato. Sledeći upit se zakazuje po ritmu svakog kontakta (24h ili 48h).</p>` : '<p class="note">Niko nije na redu. Kontakti na listi dolaze ponovo kada prođe njihov ritam.</p>'}</div>
   <div class="card"><h2>Tekst upita</h2><label class="f">Naslov<input id="msub" value="${esc(S.meta.mailSubj || MAIL_SUBJ)}"></label><label class="f" style="margin-top:8px">Poruka ({ime} se zamenjuje imenom kontakta)<textarea id="mtpl" style="min-height:170px">${esc(tpl)}</textarea></label></div></div>
-  <div class="card"><div class="top" style="margin-bottom:8px"><h2 style="margin:0">Imenik</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="cq" placeholder="Traži firmu, ime, email" value="${esc(cq)}" style="width:240px"><select id="cf" style="width:auto">${[['all', 'Svi'], ['klijent', 'Klijenti'], ['prevoznik', 'Prevoznici'], ['list', 'Na mailing listi']].map(([k, l]) => `<option value="${k}" ${cf === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+  <div class="card"><div class="top" style="margin-bottom:8px"><h2 style="margin:0">Imenik</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="cq" placeholder="Traži firmu, ime, email" value="${esc(cq)}" style="width:240px"><button id="lstall" title="Svi kontakti iz trenutnog filtera idu na mailing listu">Prikazane na mailing listu</button><select id="cf" style="width:auto">${[['all', 'Svi'], ['klijent', 'Klijenti'], ['prevoznik', 'Prevoznici'], ['kontakt', 'Ostali iz mejla'], ['list', 'Na mailing listi']].map(([k, l]) => `<option value="${k}" ${cf === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
   ${list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Firma</th><th>Kontakt</th><th>Email</th><th>Tip</th><th class="n">Poslova</th><th>Zadnji posao</th><th>Mailing</th><th>Ritam</th><th>Sledeći upit</th></tr></thead><tbody>${list.map(c => `<tr class="click" data-c="${esc(c.id)}"><td><b>${esc(c.company)}</b>${c.vat ? `<small>${esc(c.vat)}</small>` : ''}</td><td>${esc(c.name)}${c.phone ? `<small>${esc(c.phone)}</small>` : ''}</td><td>${esc(c.email || '—')}</td><td>${esc((c.type || '').replace(',', ', '))}</td><td class="n">${N(c.jobs) || ''}</td><td>${esc(fd(c.lastWork))}</td><td><input type="checkbox" data-on="${esc(c.id)}" ${c.onList ? 'checked' : ''} ${c.email ? '' : 'disabled'} aria-label="Na mailing listi"></td><td><select data-ev="${esc(c.id)}" style="width:auto;min-height:36px"><option value="24" ${N(c.everyH) === 24 ? 'selected' : ''}>24h</option><option value="48" ${N(c.everyH) !== 24 ? 'selected' : ''}>48h</option></select></td><td>${c.onList ? (nextDue(c) <= today() ? '<span class="pill late">danas</span>' : esc(fd(nextDue(c)))) : '—'}${c.lastAsked ? `<small>zadnji ${esc(fd(c.lastAsked.slice(0, 10)))}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${S.contacts.length ? 'Nema rezultata.' : 'Još nema kontakata. Pune se sami kad sačuvate nalog, ili kliknite „Uvezi iz svih naloga“.'}</div>`}</div>`;
 }
 function openContact(c) {
@@ -1907,6 +1929,8 @@ function openContact(c) {
 function bindKontakti() {
   const app = $('#app');
   $('#imp').onclick = importAll; $('#addc').onclick = () => openContact();
+  $('#gimp').onclick = gmailContacts;
+  $('#lstall') && ($('#lstall').onclick = async () => { const ids = [...document.querySelectorAll('tr[data-c]')].map(r => r.dataset.c); const list = S.contacts.filter(c => ids.includes(c.id) && c.email && !c.onList); if (!list.length) return toast('Svi prikazani su već na listi.'); if (!confirm(`Dodati ${list.length} kontakata na mailing listu?`)) return; for (const c of list) { const x = clone(c); x.onList = true; await put('contacts', x); } toast(`Dodato na mailing listu: ${list.length}.`); });
   $('#cq').oninput = e => { cq = e.target.value; render(); const i = $('#cq'); i.focus(); i.setSelectionRange(cq.length, cq.length); };
   $('#cf').onchange = e => { cf = e.target.value; render(); };
   app.querySelectorAll('tr[data-c]').forEach(r => r.onclick = e => { if (!['checkbox', 'select-one'].includes(e.target.type) && e.target.tagName !== 'OPTION') openContact(S.contacts.find(c => c.id === r.dataset.c)); });
