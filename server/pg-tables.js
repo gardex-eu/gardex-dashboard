@@ -19,7 +19,7 @@ const COSTS = [["plata", "Plata"], ["doprinosi", "Doprinosi"], ["amortizacija", 
 
 function logStatus(j, today) {
   const ok = j.carrierDocsOk || "";
-  const due = ok ? addDays(ok, N(j.sellDays) || 45) : "";
+  const due = j.carrierDue || (ok ? addDays(ok, N(j.sellDays) || 45) : "");
   let st = "";
   if (due && !j.carrierPaid) { if (due < today) st = "late"; else if (addDays(today, 5) >= due) st = "soon"; }
   return { due, st };
@@ -106,7 +106,7 @@ function sheetFlota(d, month) {
 }
 
 function sheetLog(d, month) {
-  const H = ["Naš br.", "Datum naloga", "Kg", "Cena € (klijent)", "Utovar", "Istovar", "Nalogodavac", "Referenca naloga", "Naš račun br.", "Naplaćeno", "Prodato kome", "Prodajna cena €", "Profit €", "Dokumenti primljeni", "Odobreno", "Rok plaćanja", "Platili prevozniku"];
+  const H = ["Naš br.", "Datum naloga", "Kg", "Cena € (klijent)", "Utovar", "Istovar", "Nalogodavac", "Referenca naloga", "Naš račun br.", "Naplaćeno", "Prodato kome", "Prodajna cena €", "Profit €", "Dokumenti primljeni", "Odobreno / knjiženo", "Rok plaćanja", "Platili prevozniku"];
   const n = H.length, rows = titleRows(`PLANET GLOBAL · Logistika · ${mon(month)}`, "Jedan red = jedan posao. Profit = cena − prodajna cena. Rok = odobreno + rok prevoznika (45 dana). Crveno: rok je prošao, a prevoznik nije plaćen. Žuto: do roka 5 dana ili manje.", n);
   const merges = [`A1:Q1`, `A2:Q2`];
   rows.push({ h: 32, cells: H.map(v => ({ v, s: S.head })) });

@@ -144,6 +144,16 @@ table.xl{border-collapse:collapse;width:max-content;min-width:100%;font-size:13p
 .xl tbody tr.dr td.ai{color:#1d4ed8}
 .xl td.in input[data-sh$=":name"]{width:260px}
 .xl tr.late td.ai{color:#5c0b05!important}
+.paybar{background:#fff7e0;border:1.5px solid #e8c25a;border-radius:12px;padding:12px 16px;margin-bottom:18px;color:#3d2e06}
+.paybar.late{background:#fde8e6;border-color:#f28b82;color:#5c0b05}
+.paybar .ph{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.paybar .ph button,.paybar.mini button{min-height:32px;padding:4px 10px;font-size:13px}
+.paybar.mini{padding:6px 10px;background:transparent;border:0}
+.paybar ul{list-style:none;margin:8px 0 0;padding:0}
+.paybar li{display:grid;grid-template-columns:minmax(0,2fr) auto minmax(0,1.3fr) auto;gap:10px;align-items:center;padding:6px 0;border-top:1px solid rgba(0,0,0,.08);font-size:14px}
+.paybar li a{color:inherit;text-decoration:none}.paybar li.late{color:#b42318}.paybar li.today b{color:#9a5b00}
+.paybar li button{min-height:30px;padding:3px 10px;font-size:13px}
+@media(max-width:700px){.paybar li{grid-template-columns:1fr auto}}
 .rbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--mute)}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .xl tbody tr.dr td{background:#fff;color:#1a1a1a}}
 /* sell-order document: always paper white */
@@ -548,16 +558,30 @@ function trackCell(j) {
   if (t.deliveredAt && (!(t.cmr || []).length || !(t.invoice || []).length) && now - new Date(t.deliveredAt) > 12 * 36e5) late.push('CMR/račun kasni');
   return `<div style="white-space:normal;min-width:180px">${out.join('')}${late.length ? `<br><span class="pill late" title="Po nalogu: −30 € za svaki propust">${esc(late.join(', '))} · −30 €</span>` : ''}</div>`;
 }
-function logDue(j) { const ok = j.carrierDocsOk || ''; const due = ok ? addDays(ok, N(j.sellDays) || 45) : ''; let st = ''; if (due && !j.carrierPaid) { if (due < today()) st = 'late'; else if (addDays(today(), 5) >= due) st = 'soon'; } return {due, st}; }
+/* obaveštenja: plaćanje prevoznicima (rok za 5 dana ili manje, danas, kasni) */
+let payHide = '';
+function payAlerts() {
+  if (driverMode) return '';
+  const t = today(), lim = addDays(t, 5);
+  const list = S.jobs.map(j => ({j, due: logDue(j).due})).filter(x => x.due && !x.j.carrierPaid && x.due <= lim).sort((a, b) => a.due.localeCompare(b.due));
+  if (!list.length) return '';
+  const key = list.map(x => x.j.id + x.due).join(',');
+  if (payHide === key) return `<div class="paybar mini"><button id="payshow">🔔 Plaćanja prevoznicima: ${list.length}</button></div>`;
+  const days = d => { const n = Math.round((new Date(d + 'T12:00:00') - new Date(t + 'T12:00:00')) / 864e5); return n < 0 ? `kasni ${-n} ${-n === 1 ? 'dan' : 'dana'}` : n === 0 ? 'DANAS' : `za ${n} ${n === 1 ? 'dan' : 'dana'}`; };
+  const late = list.filter(x => x.due < t).length, sum = list.reduce((a, x) => a + N(x.j.sellPrice), 0);
+  return `<div class="paybar ${late ? 'late' : ''}"><div class="ph"><b>🔔 Plaćanje prevoznicima · ${list.length} ${list.length === 1 ? 'račun' : 'računa'} · ${eur(sum)}${late ? ` · ${late} kasni` : ''}</b><button id="payhide" title="Sakrij do sledeće promene">Sakrij</button></div>
+  <ul>${list.map(({j, due}) => `<li class="${due < t ? 'late' : due === t ? 'today' : ''}"><a href="#posao-${esc(j.id)}"><b>${esc(j.no)}</b> · ${esc(j.carrier?.name || 'prevoznik')}</a><span>${eur(j.sellPrice)}</span><span>rok ${esc(fd(due))} · <b>${days(due)}</b></span><button class="mini" data-cpaid="${esc(j.id)}">Plaćeno ✓</button></li>`).join('')}</ul></div>`;
+}
+function logDue(j) { const ok = j.carrierDocsOk || ''; const due = j.carrierDue || (ok ? addDays(ok, N(j.sellDays) || 45) : ''); let st = ''; if (due && !j.carrierPaid) { if (due < today()) st = 'late'; else if (addDays(today(), 5) >= due) st = 'soon'; } return {due, st}; }
 function logGrid(list) {
-  const cols = ['Naš br.', 'Datum naloga', 'Kg', 'Cena € (klijent)', 'Utovar', 'Istovar', 'Nalogodavac', 'Referenca naloga', 'Naš račun br.', 'Naplaćeno', 'Prodato kome', 'Prodajna cena €', 'Profit €', 'Dokumenti primljeni', 'Odobreno', 'Rok plaćanja', 'Platili prevozniku', 'Status', null];
+  const cols = ['Naš br.', 'Datum naloga', 'Kg', 'Cena € (klijent)', 'Utovar', 'Istovar', 'Nalogodavac', 'Referenca naloga', 'Naš račun br.', 'Naplaćeno', 'Prodato kome', 'Prodajna cena €', 'Profit €', 'Dokumenti primljeni', 'Odobreno · račun knjižen', 'Rok plaćanja', 'Platili prevozniku', 'Status', null];
   if (!list.length) return '<div class="empty">Nema poslova u ovom mesecu.</div>';
   let rn = 0, kg = 0, inn = 0, out = 0, prof = 0, owed = 0, weOwe = 0;
   const rows = list.map((j, i) => {
     const {due, st} = logDue(j), p = N(j.sellPrice) ? N(j.price) - N(j.sellPrice) : null;
     kg += N(j.weightKg); inn += N(j.price); out += N(j.sellPrice); prof += p || 0; if (!j.clientPaid) owed += N(j.price); if (!j.carrierPaid) weOwe += N(j.sellPrice);
     const docs = j.carrierDocsAt ? `${esc(fd(j.carrierDocsAt))}${j.carrierDocsUrl ? ` <a href="${esc(j.carrierDocsUrl)}" target="_blank" rel="noopener" title="Folder sa dokumentima na Drive-u">📁</a>` : ''}` : '—';
-    const okCell = j.carrierDocsOk ? inDate('jobs:' + j.id + ':carrierDocsOk', j.carrierDocsOk) : `<td class="in">${j.carrierDocsAt ? `<button class="mini pri" data-docok="${esc(j.id)}">Dokumenti OK</button>` : `<input data-ed="jobs:${esc(j.id)}:carrierDocsOk" type="date">`}</td>`;
+    const okCell = j.carrierDocsOk ? `<td class="in" title="Račun knjižen, rok ${esc(fd(due))}"><input data-ed="jobs:${esc(j.id)}:carrierDocsOk" type="date" value="${esc(j.carrierDocsOk)}"><small style="display:block;color:#1D7A46;font-weight:700;padding:0 4px">✓ knjiženo</small></td>` : `<td class="in">${j.carrierDocsAt ? `<button class="mini pri" data-docok="${esc(j.id)}" title="Dokumenti su u redu, račun je knjižen – od danas ide rok plaćanja">Dokumenti OK · knjiži</button>` : `<input data-ed="jobs:${esc(j.id)}:carrierDocsOk" type="date">`}</td>`;
     return `<tr class="dr click ${i % 2 ? 'odd' : ''} ${st}" data-job="${esc(j.id)}"><td class="rn">${++rn}</td><td><b>${esc(j.no)}</b></td><td class="c ai">${esc(fd(j.orderDate || j.from?.date))}</td>${tdN(j.weightKg, num)}${tdN(j.price)}<td class="c ai">${esc(zcode(j.from))}</td><td class="c ai">${esc(zcode(j.to))}</td><td class="ai">${esc(j.client?.name)}</td><td class="ai">${esc(j.orderNo)}</td>${inTxt('jobs:' + j.id + ':invoiceNo', j.invoiceNo)}${inYN('jobs:' + j.id + ':clientPaid', j.clientPaid)}<td>${esc(j.carrier?.name || '—')}</td>${tdN(j.sellPrice)}<td class="n ${p == null ? '' : p < 0 ? 'neg' : 'pos'}">${p == null ? '—' : eur(p)}</td><td class="c">${docs}</td>${okCell}<td class="c"><b>${esc(fd(due) || '—')}</b></td>${inYN('jobs:' + j.id + ':carrierPaid', j.carrierPaid)}<td>${trackCell(j) || stPill(j)}${j.trackToken ? ` <button class="del" data-tlink="${esc(trackUrl(j))}" title="Kopiraj link za prevoznika">Link</button>` : ''}${canAsk(j) ? ` <button class="del" data-ask="${esc(j.id)}">Pitaj status</button>` : ''}</td><td><button class="del" data-del="jobs:${esc(j.id)}" aria-label="Obriši posao">Obriši</button></td></tr>`;
   }).join('');
   const tot = `<tr class="tt"><td class="rn">${++rn}</td><td colspan="2">UKUPNO MESEC</td><td class="n">${num(kg)}</td><td class="n">${eur(inn)}</td><td colspan="2"></td><td colspan="4">Klijenti duguju: ${eur(owed)}</td><td></td><td class="n">${eur(out)}</td><td class="n">${eur(prof)}</td><td colspan="${cols.length - 13}">Mi dugujemo prevoznicima: ${eur(weOwe)}</td></tr>`;
@@ -621,11 +645,12 @@ function bindGrids(app) {
     if (field === 'paid' && val && !x.paidAt) x.paidAt = today();
     if (field === 'clientPaid' && val && !x.clientPaidAt) x.clientPaidAt = today();
     if (field === 'carrierPaid' && val && !x.carrierPaidAt) x.carrierPaidAt = today();
+    if (field === 'carrierDocsOk') { if (val) { x.carrierInvoiceBooked = x.carrierInvoiceBooked || val; x.carrierDue = addDays(val, N(x.sellDays) || 45); } else { delete x.carrierDue; delete x.carrierInvoiceBooked; } }
     await put(col, x);
   });
   app.querySelectorAll('[data-ed],[data-docok],[data-ivj],[data-ivok],[data-rep]').forEach(el => el.addEventListener('click', e => e.stopPropagation()));
   app.querySelectorAll('[data-tlink]').forEach(b => b.onclick = async e => { e.stopPropagation(); try { await navigator.clipboard.writeText(b.dataset.tlink); toast('Link za prevoznika je kopiran.'); } catch (er) { prompt('Link za prevoznika:', b.dataset.tlink); } });
-  app.querySelectorAll('[data-docok]').forEach(b => b.onclick = async e => { e.stopPropagation(); const j = S.jobs.find(x => x.id === b.dataset.docok); if (!j) return; const x = clone(j); x.carrierDocsOk = today(); await put('jobs', x); toast('Dokumenti odobreni. Rok plaćanja: ' + fd(addDays(today(), N(j.sellDays) || 45)) + '.'); });
+  app.querySelectorAll('[data-docok]').forEach(b => b.onclick = async e => { e.stopPropagation(); const j = S.jobs.find(x => x.id === b.dataset.docok); if (!j) return; const x = clone(j); x.carrierDocsOk = today(); x.carrierInvoiceBooked = today(); x.carrierDue = addDays(today(), N(j.sellDays) || 45); await put('jobs', x); toast('Dokumenti OK, račun knjižen. Rok plaćanja prevozniku: ' + fd(x.carrierDue) + '.'); });
   app.querySelectorAll('[data-ivok]').forEach(b => b.onclick = async () => {
     const d = S.invdocs.find(x => x.id === b.dataset.ivok), jid = app.querySelector(`[data-ivj="${b.dataset.ivok}"]`).value; if (!d || !jid) return toast('Izaberite posao.');
     const j = S.jobs.find(x => x.id === jid); const x = clone(j); x.carrierDocsAt = x.carrierDocsAt || d.at || today(); x.carrierDocsUrl = d.folderUrl || x.carrierDocsUrl; await put('jobs', x);
@@ -1909,12 +1934,15 @@ function render() {
   if (route === 'posao') { const id = h.slice(6); if (editing === id && $('#jf')) return; editing = id; }
   else editing = null;
   const app = $('#app');
-  app.innerHTML = route === 'vozila' ? viewVozilo(h.slice(7)) + accessCard() : route === 'logistika' ? viewLog() : route === 'kontakti' ? viewKontakti() : route === 'opomene' ? viewOpomene() : route === 'zarada' ? viewZarada() : route === 'odrzavanje' ? viewOdr() : route === 'gorivo' ? viewFuel() : route === 'posao' ? viewPosao(h.slice(6)) : viewFlota();
+  app.innerHTML = payAlerts() + (route === 'vozila' ? viewVozilo(h.slice(7)) + accessCard() : route === 'logistika' ? viewLog() : route === 'kontakti' ? viewKontakti() : route === 'opomene' ? viewOpomene() : route === 'zarada' ? viewZarada() : route === 'odrzavanje' ? viewOdr() : route === 'gorivo' ? viewFuel() : route === 'posao' ? viewPosao(h.slice(6)) : viewFlota());
   app.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { MS[mKey()] = mShift(month, +b.dataset.m); render(); });
   app.querySelectorAll('[data-sel]').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); const b = $('#link'); if (b) b.disabled = sel.size < 2; });
   $('#link') && ($('#link').onclick = () => { const ts = S.trips.filter(t => sel.has(t.id)); if (ts.some(t => t.groupId)) return toast('Neka od izabranih tura je već povezana. Prvo je razdvojite.'); openGroup(ts); });
   app.querySelectorAll('[data-grp]').forEach(p => p.onclick = e => { e.stopPropagation(); const g = S.groups.find(x => x.id === p.dataset.grp); const ts = S.trips.filter(t => t.groupId === p.dataset.grp); if (ts.length) openGroup(ts, g || {id: p.dataset.grp, vehicleId: ts[0].vehicleId, stops: defaultStops(ts), km: ts.reduce((a, t) => a + N(t.km), 0)}); });
   bindGrids(app);
+  $('#payhide') && ($('#payhide').onclick = () => { const t = today(), lim = addDays(t, 5); payHide = S.jobs.map(j => ({j, due: logDue(j).due})).filter(x => x.due && !x.j.carrierPaid && x.due <= lim).sort((a, b) => a.due.localeCompare(b.due)).map(x => x.j.id + x.due).join(','); render(); });
+  $('#payshow') && ($('#payshow').onclick = () => { payHide = ''; render(); });
+  app.querySelectorAll('[data-cpaid]').forEach(b => b.onclick = async e => { e.preventDefault(); e.stopPropagation(); const j = S.jobs.find(x => x.id === b.dataset.cpaid); if (!j) return; const x = clone(j); x.carrierPaid = true; x.carrierPaidAt = today(); await put('jobs', x); toast('Označeno kao plaćeno: ' + j.no + '.'); });
   app.querySelectorAll('tr[data-trip]').forEach(r => r.onclick = e => { if (e.target.type !== 'checkbox' && !e.target.closest('button,input,select,a')) openForm(S.trips.find(t => t.id === r.dataset.trip), 'trip', false); });
   app.querySelectorAll('tr[data-job]').forEach(r => r.onclick = e => { if (e.target.type !== 'checkbox' && !e.target.closest('button,input,select,a')) location.hash = 'posao-' + r.dataset.job; });
   app.querySelectorAll('[data-paid]').forEach(c => c.onchange = () => { const t = S.trips.find(x => x.id === c.dataset.paid); t.paid = c.checked; t.paidAt = c.checked ? today() : ''; put('trips', t); });
