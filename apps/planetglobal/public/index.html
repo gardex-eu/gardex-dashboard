@@ -110,6 +110,42 @@ button.del{min-height:34px;padding:4px 10px;font-size:13px;color:var(--mute)}but
 .spin{display:inline-block;width:16px;height:16px;border:2px solid var(--gold);border-right-color:transparent;border-radius:50%;animation:sp 0.8s linear infinite;vertical-align:-3px;margin-right:8px}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
+/* Excel-like tabele (Flota, Logistika, Zarada) */
+.xlw{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table.xl{border-collapse:collapse;width:max-content;min-width:100%;font-size:13px}
+.xl th,.xl td{border:1px solid #e3ddcf;padding:5px 7px;white-space:nowrap;vertical-align:middle}
+.xl thead tr.lt th{background:#f1efe9;color:#8a877f;font:600 11px Inter,sans-serif;text-align:center;padding:2px 6px;border-bottom:0}
+.xl thead tr.hd th{background:#C9A24A;color:#111214;font-weight:700;text-align:center;white-space:normal;min-width:70px;line-height:1.2}
+.xl td.rn,.xl th.rn{background:#f1efe9;color:#8a877f;text-align:center;font-size:11px;min-width:30px;padding:2px 4px}
+.xl tr.gp td{background:#F4EAD2;color:#111214;font-weight:700}
+.xl tr.sb td{background:#F4EAD2;color:#111214;font-weight:700}
+.xl tr.tt td{background:#111214;color:#d9b45f;font-weight:700;font-size:14px}
+.xl tbody tr.dr td{background:#fff;color:#1a1a1a}
+.xl tbody tr.dr.odd td:not(.in):not(.yn){background:#FBF8F1}
+.xl td.ai{color:#1d4ed8}
+.xl td.in{background:#FFF6BF!important;padding:2px 3px}
+.xl td.in input,.xl td.in select{min-height:28px;padding:3px 6px;font-size:13px;border:1px solid transparent;background:transparent;width:100%;min-width:90px;color:#111;border-radius:4px}
+.xl td.in input:hover,.xl td.in select:hover,.xl td.in input:focus,.xl td.in select:focus{border-color:#C9A24A;background:#fff}
+.xl td.n{text-align:right;font-variant-numeric:tabular-nums}
+.xl td.c{text-align:center}
+.xl td.yn.da,.xl td.yn.da select{background:#DDF3E4!important;color:#1D7A46;font-weight:700}
+.xl td.yn.ne,.xl td.yn.ne select{background:#F9D2CE!important;color:#B42318;font-weight:700}
+.xl tr.late td{background:#F28B82!important;color:#5c0b05!important;font-weight:700}
+.xl tr.late td.in input,.xl tr.late td.in select{color:#5c0b05;font-weight:700}
+.xl tr.soon td{background:#FFE9A8!important}
+.xl tr.click:hover td{filter:brightness(.97)}
+.xl .pos{color:#1D7A46;font-weight:700}.xl .neg{color:#B42318;font-weight:700}
+.xl td.zp{background:#DDF3E4!important;color:#1D7A46;font-weight:700}.xl td.zn{background:#F9D2CE!important;color:#B42318;font-weight:700}
+.xl button,.xl .btn{min-height:26px!important;padding:2px 8px!important;font-size:12px!important}
+.xl td.in input{width:112px;min-width:0;height:28px;min-height:0}
+.xl td.in input[type=date]{width:132px}
+.xl td.in input[type=number]{width:92px}
+.xl td.in select{width:66px;min-width:0;height:28px;min-height:0;padding:2px 4px}
+.xl tbody tr.dr td.ai{color:#1d4ed8}
+.xl td.in input[data-sh$=":name"]{width:260px}
+.xl tr.late td.ai{color:#5c0b05!important}
+.rbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--mute)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .xl tbody tr.dr td{background:#fff;color:#1a1a1a}}
 /* sell-order document: always paper white */
 .doc{width:794px;min-height:1123px;background:#fff;color:#16181d;font:10px/1.42 Inter,Arial,sans-serif;margin:0 auto;display:flex;flex-direction:column}
 .doc+.doc{margin-top:14px}
@@ -177,6 +213,7 @@ body.drv nav,body.drv #sync{display:none}
     <a href="#odrzavanje" data-v="odrzavanje">Održavanje<span id="todoN"></span></a>
     <a href="#logistika" data-v="logistika">Logistika</a>
     <a href="#kontakti" data-v="kontakti">Kontakti i mailing</a>
+    <a href="#zarada" data-v="zarada">Zarada po kombiju</a>
     <a href="#opomene" data-v="opomene">Opomene</a>
   </nav>
   <div id="sync">Povezivanje…</div>
@@ -217,7 +254,7 @@ const due = o => addDays(o.invoiceDate || o.to?.date || o.from?.date || o.orderD
 const payPill = (o, paid) => paid ? '<span class="pill ok">plaćeno</span>' : (due(o) && due(o) < today() ? `<span class="pill late">kasni · ${esc(fd(due(o)))}</span>` : `<span class="pill">do ${esc(fd(due(o)) || '—')}</span>`);
 
 /* ---------- state + storage ---------- */
-const S = {vehicles: [], trips: [], jobs: [], contacts: [], groups: [], fuel: [], roles: [], join: [], drv: [], meta: {nextSell: 247}};
+const S = {vehicles: [], trips: [], jobs: [], contacts: [], groups: [], fuel: [], roles: [], join: [], drv: [], costs: [], shared: [], reports: [], invdocs: [], meta: {nextSell: 247}};
 let user = null, myId = null, driverMode = false, isAdmin = true;
 let db = null, sample = null, dl = null, imgCaps = null, mcp = null, fileArgs = false, gmList = null, gmBusy = false, pendingFile = null;
 let month = today().slice(0, 7);
@@ -273,13 +310,16 @@ async function pdfInputs(file) {
 }
 function stopText(s) { return [s.company, s.street, [s.country, s.zip].filter(Boolean).join('-') + ' ' + (s.city || ''), [fd(s.date), s.time].filter(Boolean).join(' '), s.ref ? 'Ref: ' + s.ref : ''].map(x => (x || '').trim()).filter(Boolean).join('\n'); }
 function stopCity(s) { return s ? [s.country, s.zip, s.city].filter(Boolean).join(' ') : ''; }
+function stopCode(s) { return s && s.country && s.zip ? String(s.country).toUpperCase().slice(0, 2) + '-' + String(s.zip).replace(/\s+/g, '') : ''; }
+// "SI 1420 Trbovlje" → "SI-1420" (ako kod nije upisan)
+function zcode(st) { if (!st) return ''; if (st.code) return st.code; const t = String(st.city || st.text || '').trim(); let m = t.match(/\b([A-Z]{2})[\s-]*(\d{3,6})\b/); if (m) return m[1] + '-' + m[2]; m = t.match(/^([A-Z]{2})[\s-]+([A-Z0-9]{2,8})/); if (m) return m[1] + '-' + m[2]; return t.split('\n')[0].slice(0, 14); }
 function fromAI(x, fileName) {
   const L = Array.isArray(x.loading) ? x.loading.filter(Boolean) : [], U = Array.isArray(x.unloading) ? x.unloading.filter(Boolean) : [];
   const o = {
     client: {name: x.client?.name || '', address: x.client?.address || '', vat: x.client?.vat || '', email: x.client?.email || '', contact: [x.client?.contact, x.client?.phone].filter(Boolean).join(', ')},
     orderNo: x.orderNo || '', orderDate: x.orderDate || today(),
-    from: {city: stopCity(L[0]), text: L.map(stopText).join('\n\n'), date: L[0]?.date || '', ref: L.map(s => s.ref).filter(Boolean).join(', ')},
-    to: {city: stopCity(U.at(-1)), text: U.map(stopText).join('\n\n'), date: U.at(-1)?.date || '', ref: U.map(s => s.ref).filter(Boolean).join(', ')},
+    from: {city: stopCity(L[0]), code: stopCode(L[0]), text: L.map(stopText).join('\n\n'), date: L[0]?.date || '', ref: L.map(s => s.ref).filter(Boolean).join(', ')},
+    to: {city: stopCity(U.at(-1)), code: stopCode(U.at(-1)), text: U.map(stopText).join('\n\n'), date: U.at(-1)?.date || '', ref: U.map(s => s.ref).filter(Boolean).join(', ')},
     goods: x.goods || '', weightKg: x.weightKg || '', pallets: x.pallets || '', price: x.priceEur || '', payDays: x.paymentDays || '',
     km: x.km || '', kmRoute: x.kmRoute || '', kmSource: x.km ? 'AI procena' : '', notes: [x.paymentTerms, x.notes].filter(Boolean).join(' · '), file: fileName, stops: L.length + U.length, questions: Array.isArray(x.questions) ? x.questions.filter(q => typeof q === 'string' && q.trim()).slice(0, 5) : []
   };
@@ -455,6 +495,129 @@ function openGroup(ts, g) {
 const vName = id => S.vehicles.find(v => v.id === id);
 const vLabel = v => v ? (v.plate || v.name) : '—';
 function monthNav() { return `<div class="mnav"><button data-m="-1" aria-label="Prethodni mesec">‹</button><b>${esc(mLabel(month))}</b><button data-m="1" aria-label="Sledeći mesec">›</button></div>`; }
+/* ---------- Excel-style tabele ---------- */
+const LET = n => { let s = ''; n++; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+const xlHead = cols => `<thead><tr class="lt"><th class="rn"></th>${cols.map((c, i) => `<th>${c === null ? '' : LET(i)}</th>`).join('')}</tr><tr class="hd"><th class="rn">#</th>${cols.map(c => `<th>${esc(c || '')}</th>`).join('')}</tr></thead>`;
+const inTxt = (k, v, ph = '') => `<td class="in"><input data-ed="${k}" value="${esc(v ?? '')}" placeholder="${esc(ph)}"></td>`;
+const inNum = (k, v, ph = '') => `<td class="in"><input data-ed="${k}" type="number" step="any" inputmode="decimal" value="${esc(v ?? '')}" placeholder="${esc(ph)}" style="text-align:right"></td>`;
+const inDate = (k, v) => `<td class="in"><input data-ed="${k}" type="date" value="${esc(v || '')}"></td>`;
+const inYN = (k, v) => `<td class="in yn ${v ? 'da' : 'ne'}"><select data-ed="${k}" data-bool="1"><option value="1" ${v ? 'selected' : ''}>DA</option><option value="" ${v ? '' : 'selected'}>NE</option></select></td>`;
+const tdN = (v, fmt = eur) => `<td class="n">${N(v) ? fmt(v) : '—'}</td>`;
+function reportBar() {
+  const r = S.reports.find(x => x.id === month);
+  return `<span class="rbar">${r?.url ? `Excel na Drive-u: <a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(month)}</a> · osvežen ${esc(fd((r.at || '').slice(0, 10)))} ${esc((r.at || '').slice(11, 16))} UTC` : 'Excel se pravi svako veče posle 22h'}<button class="mini" data-rep="${esc(month)}" style="min-height:32px;padding:4px 10px;font-size:13px">Osveži Excel sada</button></span>`;
+}
+function flotaGrid(list) {
+  const cols = ['Datum naloga', 'Vozač', 'Kombi', 'Kg', 'Cena €', 'Utovar', 'Istovar', 'Nalogodavac', 'Referenca naloga', 'Naš račun br.', 'Naplaćeno', 'Datum naplate', 'Dokumenti', null];
+  const veh = [...S.vehicles, {id: '', name: 'Bez vozila'}];
+  let rn = 0, kg = 0, sum = 0, open = 0, body = '';
+  for (const v of veh) {
+    const rows = list.filter(t => (t.vehicleId || '') === v.id || (!v.id && !vName(t.vehicleId))).sort((a, b) => (a.orderDate || a.from?.date || '').localeCompare(b.orderDate || b.from?.date || ''));
+    if (!rows.length) continue;
+    const plate = v.plate || v.name || '';
+    body += `<tr class="gp"><td class="rn">${++rn}</td><td colspan="${cols.length}">${esc(v.driver ? v.driver + ' · ' + plate : plate)}</td></tr>`;
+    let gk = 0, ge = 0, go = 0;
+    rows.forEach((t, i) => {
+      gk += N(t.weightKg); ge += N(t.price); if (!t.paid) go += N(t.price);
+      body += `<tr class="dr click ${i % 2 ? 'odd' : ''}" data-trip="${esc(t.id)}"><td class="rn">${++rn}</td><td class="c ai">${esc(fd(t.orderDate || t.from?.date))}</td><td>${esc(v.driver || '')}</td><td>${esc(plate)}</td>${tdN(t.weightKg, num)}${tdN(t.price)}<td class="c ai">${esc(zcode(t.from))}</td><td class="c ai">${esc(zcode(t.to))}</td><td class="ai">${esc(t.client?.name)}</td><td class="ai">${esc(t.orderNo)}</td>${inTxt('trips:' + t.id + ':invoiceNo', t.invoiceNo)}${inYN('trips:' + t.id + ':paid', t.paid)}${inDate('trips:' + t.id + ':paidAt', t.paidAt)}<td style="white-space:nowrap">${docBtn(t, 'Nalozi', 'Nalog')} ${docBtn(t, 'Dobavnice-CMR', 'CMR')}</td><td><button class="del" data-del="trips:${esc(t.id)}" aria-label="Obriši turu">Obriši</button></td></tr>`;
+    });
+    kg += gk; sum += ge; open += go;
+    body += `<tr class="sb"><td class="rn">${++rn}</td><td colspan="3">Zbir ${esc(v.driver || plate)}</td><td class="n">${num(gk)}</td><td class="n">${eur(ge)}</td><td colspan="2">${rows.length} ${rows.length === 1 ? 'tura' : 'tura'}</td><td colspan="${cols.length - 8}">Nenaplaćeno: ${eur(go)}</td></tr>`;
+  }
+  if (!body) return '<div class="empty">Nema tura u ovom mesecu. Dodajte nalog iznad.</div>';
+  body += `<tr class="tt"><td class="rn">${++rn}</td><td colspan="3">UKUPNO MESEC</td><td class="n">${num(kg)}</td><td class="n">${eur(sum)}</td><td colspan="2"></td><td colspan="${cols.length - 8}">Nenaplaćeno ukupno: ${eur(open)}</td></tr>`;
+  return `<div class="xlw"><table class="xl">${xlHead(cols)}<tbody>${body}</tbody></table></div><p class="note">Plavo popunjava Claude iz naloga, a žuta polja upisujete direktno u tabelu. Klik na red otvara ceo nalog.</p>`;
+}
+function logDue(j) { const ok = j.carrierDocsOk || ''; const due = ok ? addDays(ok, N(j.sellDays) || 45) : ''; let st = ''; if (due && !j.carrierPaid) { if (due < today()) st = 'late'; else if (addDays(today(), 5) >= due) st = 'soon'; } return {due, st}; }
+function logGrid(list) {
+  const cols = ['Naš br.', 'Datum naloga', 'Kg', 'Cena € (klijent)', 'Utovar', 'Istovar', 'Nalogodavac', 'Referenca naloga', 'Naš račun br.', 'Naplaćeno', 'Prodato kome', 'Prodajna cena €', 'Profit €', 'Dokumenti primljeni', 'Odobreno', 'Rok plaćanja', 'Platili prevozniku', 'Status', null];
+  if (!list.length) return '<div class="empty">Nema poslova u ovom mesecu.</div>';
+  let rn = 0, kg = 0, inn = 0, out = 0, prof = 0, owed = 0, weOwe = 0;
+  const rows = list.map((j, i) => {
+    const {due, st} = logDue(j), p = N(j.sellPrice) ? N(j.price) - N(j.sellPrice) : null;
+    kg += N(j.weightKg); inn += N(j.price); out += N(j.sellPrice); prof += p || 0; if (!j.clientPaid) owed += N(j.price); if (!j.carrierPaid) weOwe += N(j.sellPrice);
+    const docs = j.carrierDocsAt ? `${esc(fd(j.carrierDocsAt))}${j.carrierDocsUrl ? ` <a href="${esc(j.carrierDocsUrl)}" target="_blank" rel="noopener" title="Folder sa dokumentima na Drive-u">📁</a>` : ''}` : '—';
+    const okCell = j.carrierDocsOk ? inDate('jobs:' + j.id + ':carrierDocsOk', j.carrierDocsOk) : `<td class="in">${j.carrierDocsAt ? `<button class="mini pri" data-docok="${esc(j.id)}">Dokumenti OK</button>` : `<input data-ed="jobs:${esc(j.id)}:carrierDocsOk" type="date">`}</td>`;
+    return `<tr class="dr click ${i % 2 ? 'odd' : ''} ${st}" data-job="${esc(j.id)}"><td class="rn">${++rn}</td><td><b>${esc(j.no)}</b></td><td class="c ai">${esc(fd(j.orderDate || j.from?.date))}</td>${tdN(j.weightKg, num)}${tdN(j.price)}<td class="c ai">${esc(zcode(j.from))}</td><td class="c ai">${esc(zcode(j.to))}</td><td class="ai">${esc(j.client?.name)}</td><td class="ai">${esc(j.orderNo)}</td>${inTxt('jobs:' + j.id + ':invoiceNo', j.invoiceNo)}${inYN('jobs:' + j.id + ':clientPaid', j.clientPaid)}<td>${esc(j.carrier?.name || '—')}</td>${tdN(j.sellPrice)}<td class="n ${p == null ? '' : p < 0 ? 'neg' : 'pos'}">${p == null ? '—' : eur(p)}</td><td class="c">${docs}</td>${okCell}<td class="c"><b>${esc(fd(due) || '—')}</b></td>${inYN('jobs:' + j.id + ':carrierPaid', j.carrierPaid)}<td>${stPill(j)}${canAsk(j) ? ` <button class="del" data-ask="${esc(j.id)}">Pitaj status</button>` : ''}</td><td><button class="del" data-del="jobs:${esc(j.id)}" aria-label="Obriši posao">Obriši</button></td></tr>`;
+  }).join('');
+  const tot = `<tr class="tt"><td class="rn">${++rn}</td><td colspan="2">UKUPNO MESEC</td><td class="n">${num(kg)}</td><td class="n">${eur(inn)}</td><td colspan="2"></td><td colspan="4">Klijenti duguju: ${eur(owed)}</td><td></td><td class="n">${eur(out)}</td><td class="n">${eur(prof)}</td><td colspan="${cols.length - 13}">Mi dugujemo prevoznicima: ${eur(weOwe)}</td></tr>`;
+  return `<div class="xlw"><table class="xl">${xlHead(cols)}<tbody>${rows}${tot}</tbody></table></div><p class="note">Rok = odobreno + ${45} dana (ili rok upisan kod prevoznika). <span style="background:#F28B82;padding:0 6px;border-radius:4px">Crveno</span>: rok je prošao, a prevoznik nije plaćen. <span style="background:#FFE9A8;padding:0 6px;border-radius:4px">Žuto</span>: do roka 5 dana ili manje. Prevoznika i prodajnu cenu upisujete u nalogu (klik na red).</p>`;
+}
+function invdocsCard() {
+  const un = S.invdocs.filter(d => !d.jobId).sort((a, b) => (b.at || '').localeCompare(a.at || '')).slice(0, 30);
+  const opts = `<option value="">— posao —</option>` + [...S.jobs].sort((a, b) => (b.no || '').localeCompare(a.no || '', 'sl', {numeric: true})).slice(0, 200).map(j => `<option value="${esc(j.id)}">${esc(j.no)} · ${esc(j.carrier?.name || j.client?.name || '')}</option>`).join('');
+  return `<div class="card" style="margin-bottom:22px"><div class="top" style="margin-bottom:8px"><h2 style="margin:0">Dokumenti prevoznika (invoice mejl)</h2><button id="invsync">Proveri invoice mejl sada</button></div>
+  <p class="note" style="margin-top:0">Server na svakih 20 minuta čita invoiceplanetglobal@gmail.com, sve priloge svakog mejla čuva na Drive (PLANET GLOBAL / Dokumenti prevoznika / mesec / mejl) i povezuje ih sa poslom po broju PG-… u mejlu. U tabeli se tada upiše „Dokumenti primljeni“, a vi kliknete „Dokumenti OK“.</p>
+  ${un.length ? `<h3 style="font-size:15px;margin:10px 0 6px">Nepovezani dokumenti (${un.length})</h3><ul class="todo">${un.map(d => `<li><div><b>${esc(d.from || '')}</b> · ${esc(d.subject || '')}<small>${esc(fd(d.at))} · ${(d.files || []).length} fajl(a) · <a href="${esc(d.folderUrl || '#')}" target="_blank" rel="noopener">otvori folder</a></small></div><span style="display:flex;gap:8px"><select data-ivj="${esc(d.id)}">${opts}</select><button class="pri" data-ivok="${esc(d.id)}">Poveži</button></span></li>`).join('')}</ul>` : '<p class="note" style="margin:0">Nema nepovezanih dokumenata.</p>'}</div>`;
+}
+const CK = [['plata', 'Plata €'], ['doprinosi', 'Doprinosi €'], ['amortizacija', 'Amortizacija €'], ['kazne', 'Kazne €'], ['servis', 'Servis €'], ['gume', 'Gume €'], ['ostalo', 'Ostalo €']];
+function zaradaData() {
+  const items = S.shared.find(x => x.id === month)?.items || [];
+  const shTotal = items.reduce((a, x) => a + N(x.amount), 0), share = S.vehicles.length ? shTotal / S.vehicles.length : 0;
+  const rows = S.vehicles.map(v => {
+    const c = S.costs.find(x => x.id === month + '_' + v.id) || {};
+    const tr = S.trips.filter(t => t.vehicleId === v.id && t.month === month);
+    const gor = S.fuel.filter(f => f.vehicleId === v.id && f.month === month && (!f.currency || f.currency === 'EUR')).reduce((a, f) => a + N(f.total), 0);
+    const vals = Object.fromEntries(CK.map(([k]) => [k, c[k] !== undefined && c[k] !== '' ? N(c[k]) : k === 'amortizacija' ? N(v.amort) : 0]));
+    const cost = Object.values(vals).reduce((a, x) => a + x, 0) + gor + share, prihod = tr.reduce((a, t) => a + N(t.price), 0);
+    return {v, c, ture: tr.length, prihod, gor, vals, share, cost, zar: prihod - cost};
+  });
+  return {items, shTotal, share, rows};
+}
+function viewZarada() {
+  const d = zaradaData();
+  const cols = ['Kombi', 'Vozač', 'Broj tura', 'Prihod €', ...CK.slice(0, 3).map(x => x[1]), 'Gorivo €', ...CK.slice(3).map(x => x[1]), 'Udeo zajedničkih €', 'Ukupno troškovi €', 'Zarada €'];
+  let rn = 0; const sum = {ture: 0, prihod: 0, gor: 0, share: 0, cost: 0, zar: 0}; CK.forEach(([k]) => sum[k] = 0);
+  const rows = d.rows.map((r, i) => {
+    sum.ture += r.ture; sum.prihod += r.prihod; sum.gor += r.gor; sum.share += r.share; sum.cost += r.cost; sum.zar += r.zar; CK.forEach(([k]) => sum[k] += r.vals[k]);
+    const ci = k => inNum('costs:' + month + '_' + r.v.id + ':' + k, r.c[k] ?? '', k === 'amortizacija' && N(r.v.amort) ? String(r.v.amort) : '');
+    return `<tr class="dr ${i % 2 ? 'odd' : ''}"><td class="rn">${++rn}</td><td><b>${esc(r.v.plate || r.v.name)}</b></td><td>${esc(r.v.driver || '')}</td><td class="c">${r.ture || '—'}</td><td class="n" style="color:#1D7A46">${eur(r.prihod)}</td>${ci('plata')}${ci('doprinosi')}${ci('amortizacija')}<td class="n" style="color:#1D7A46">${r.gor ? eur(r.gor) : '—'}</td>${ci('kazne')}${ci('servis')}${ci('gume')}${ci('ostalo')}<td class="n">${eur(r.share)}</td><td class="n"><b>${eur(r.cost)}</b></td><td class="n ${r.zar < 0 ? 'zn' : r.zar > 0 ? 'zp' : ''}">${eur(r.zar)}</td></tr>`;
+  }).join('');
+  const tot = `<tr class="tt"><td class="rn">${++rn}</td><td colspan="2">UKUPNO FIRMA</td><td class="c">${sum.ture}</td><td class="n">${eur(sum.prihod)}</td>${['plata', 'doprinosi', 'amortizacija'].map(k => `<td class="n">${eur(sum[k])}</td>`).join('')}<td class="n">${eur(sum.gor)}</td>${['kazne', 'servis', 'gume', 'ostalo'].map(k => `<td class="n">${eur(sum[k])}</td>`).join('')}<td class="n">${eur(sum.share)}</td><td class="n">${eur(sum.cost)}</td><td class="n">${eur(sum.zar)}</td></tr>`;
+  const shRows = d.items.map((it, i) => `<tr class="dr ${i % 2 ? 'odd' : ''}"><td class="rn">${i + 1}</td><td class="in"><input data-sh="${i}:name" value="${esc(it.name || '')}" placeholder="npr. Knjigovođa"></td><td class="in"><input data-sh="${i}:amount" type="number" step="any" value="${esc(it.amount ?? '')}" style="text-align:right"></td><td class="n">${eur(N(it.amount) / (S.vehicles.length || 1))}</td><td><button class="del" data-shdel="${i}">Obriši</button></td></tr>`).join('');
+  return `<div class="top"><h1>Zarada po kombiju · ${esc(mLabel(month))}</h1>${monthNav()}</div>
+  <div class="card" style="margin-bottom:22px"><div class="top" style="margin-bottom:8px"><h2 style="margin:0">Prihod i troškovi po kombiju</h2><span style="display:flex;gap:8px;flex-wrap:wrap"><button id="zcopy">Prepiši plate, doprinose i amortizaciju iz prošlog meseca</button>${reportBar()}</span></div>
+  <div class="xlw"><table class="xl">${xlHead(cols)}<tbody>${rows || ''}${tot}</tbody></table></div>
+  <p class="note">Prihod i broj tura dolaze iz Flote, a gorivo iz kartice Gorivo. Žuta polja upisujete. Amortizacija upisana jednom važi i za sledeće mesece. Zajednički troškovi se dele jednako na ${S.vehicles.length} kombija.</p></div>
+  <div class="card"><h2>Zajednički troškovi · ${esc(mLabel(month))}</h2>
+  <div class="xlw" style="max-width:640px"><table class="xl"><thead><tr class="lt"><th class="rn"></th><th>A</th><th>B</th><th>C</th><th></th></tr><tr class="hd"><th class="rn">#</th><th style="min-width:240px">Stavka</th><th>Iznos €</th><th>Po kombiju €</th><th></th></tr></thead><tbody>${shRows}<tr class="sb"><td class="rn">${d.items.length + 1}</td><td>Ukupno zajednički</td><td class="n">${eur(d.shTotal)}</td><td class="n">${eur(d.share)}</td><td></td></tr></tbody></table></div>
+  <div class="act" style="justify-content:flex-start"><button id="shadd">+ Dodaj stavku</button>${d.items.length ? '' : '<button id="shcopy">Prepiši iz prošlog meseca</button>'}</div></div>`;
+}
+async function saveCost(id, field, val) {
+  const cur = S.costs.find(x => x.id === id) || {id};
+  const x = {...clone(cur), [field]: val === '' ? '' : N(val)}; await put('costs', x);
+  if (field === 'amortizacija' && val !== '') { const v = S.vehicles.find(y => y.id === id.slice(8)); if (v && N(v.amort) !== N(val)) { const vv = clone(v); vv.amort = N(val); await put('vehicles', vv); } }
+}
+async function saveShared(items) { const x = {id: month, items}; await put('shared', x); }
+function bindGrids(app) {
+  app.querySelectorAll('[data-ed]').forEach(el => el.onchange = async () => {
+    const [col, id, field] = el.dataset.ed.split(':');
+    const val = el.dataset.bool ? !!el.value : el.type === 'number' ? (el.value === '' ? '' : N(el.value)) : el.value;
+    if (col === 'costs') return saveCost(id, field, el.value);
+    const o = S[col].find(x => x.id === id); if (!o) return;
+    const x = clone(o); x[field] = val;
+    if (field === 'paid' && val && !x.paidAt) x.paidAt = today();
+    if (field === 'clientPaid' && val && !x.clientPaidAt) x.clientPaidAt = today();
+    if (field === 'carrierPaid' && val && !x.carrierPaidAt) x.carrierPaidAt = today();
+    await put(col, x);
+  });
+  app.querySelectorAll('[data-ed],[data-docok],[data-ivj],[data-ivok],[data-rep]').forEach(el => el.addEventListener('click', e => e.stopPropagation()));
+  app.querySelectorAll('[data-docok]').forEach(b => b.onclick = async e => { e.stopPropagation(); const j = S.jobs.find(x => x.id === b.dataset.docok); if (!j) return; const x = clone(j); x.carrierDocsOk = today(); await put('jobs', x); toast('Dokumenti odobreni. Rok plaćanja: ' + fd(addDays(today(), N(j.sellDays) || 45)) + '.'); });
+  app.querySelectorAll('[data-ivok]').forEach(b => b.onclick = async () => {
+    const d = S.invdocs.find(x => x.id === b.dataset.ivok), jid = app.querySelector(`[data-ivj="${b.dataset.ivok}"]`).value; if (!d || !jid) return toast('Izaberite posao.');
+    const j = S.jobs.find(x => x.id === jid); const x = clone(j); x.carrierDocsAt = x.carrierDocsAt || d.at || today(); x.carrierDocsUrl = d.folderUrl || x.carrierDocsUrl; await put('jobs', x);
+    await put('invdocs', {...clone(d), jobId: j.id, jobNo: j.no}); toast('Povezano sa ' + j.no + '.');
+  });
+  app.querySelectorAll('[data-rep]').forEach(b => b.onclick = async () => { b.disabled = true; b.textContent = 'Pravim Excel…'; try { const r = await api('/api/pg/report', {month: b.dataset.rep}); toast('Excel sačuvan na Drive.'); if (r.url) window.open(r.url, '_blank', 'noopener'); } catch (e) { toast('Excel nije sačuvan: ' + (e.message || e.code)); } b.disabled = false; b.textContent = 'Osveži Excel sada'; });
+  $('#invsync') && ($('#invsync').onclick = async e => { e.target.disabled = true; e.target.textContent = 'Proveravam…'; try { const r = await api('/api/pg/invoice-sync', {}); toast(r.skipped ? 'Invoice mejl nije povezan (Korisnici i dozvole).' : r.busy ? 'Provera već radi.' : `Sačuvano ${r.saved} mejl(ova), povezano ${r.matched}.`); } catch (er) { toast('Provera nije uspela: ' + (er.message || '')); } e.target.disabled = false; e.target.textContent = 'Proveri invoice mejl sada'; });
+  app.querySelectorAll('[data-sh]').forEach(el => el.onchange = () => { const items = clone(S.shared.find(x => x.id === month)?.items || []); const [i, f] = el.dataset.sh.split(':'); items[+i] = {...items[+i], [f]: f === 'amount' ? (el.value === '' ? '' : N(el.value)) : el.value}; saveShared(items); });
+  app.querySelectorAll('[data-shdel]').forEach(b => b.onclick = () => { const items = clone(S.shared.find(x => x.id === month)?.items || []); items.splice(+b.dataset.shdel, 1); saveShared(items); });
+  $('#shadd') && ($('#shadd').onclick = () => { const items = clone(S.shared.find(x => x.id === month)?.items || []); items.push({name: '', amount: ''}); saveShared(items); });
+  $('#shcopy') && ($('#shcopy').onclick = () => { const p = S.shared.find(x => x.id === mShift(month, -1)); if (!p?.items?.length) return toast('Prošli mesec nema zajedničkih troškova.'); saveShared(clone(p.items)); });
+  $('#zcopy') && ($('#zcopy').onclick = async () => { let n = 0; for (const v of S.vehicles) { const p = S.costs.find(x => x.id === mShift(month, -1) + '_' + v.id); if (!p) continue; const id = month + '_' + v.id, cur = S.costs.find(x => x.id === id) || {id}; const x = clone(cur); for (const k of ['plata', 'doprinosi', 'amortizacija']) if ((x[k] === undefined || x[k] === '') && p[k] !== undefined && p[k] !== '') { x[k] = p[k]; n++; } await put('costs', x); } toast(n ? 'Prepisano iz prošlog meseca.' : 'Nema podataka iz prošlog meseca za prepisivanje.'); });
+}
+async function api(url, body) { const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Gardex': '1'}, body: JSON.stringify(body || {})}); const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.message || 'HTTP ' + r.status), {code: j.error}); return j; }
+
 function tripRows(list, showVeh, selectable) {
   if (!list.length) return `<div class="empty">Nema tura u ovom mesecu. Dodajte nalog iznad.</div>`;
   return `<div class="scroll"><table><thead><tr>${selectable ? '<th>Poveži</th>' : ''}<th>Utovar</th>${showVeh ? '<th>Vozilo</th>' : ''}<th>Klijent</th><th>Ruta A → B</th><th class="n">km</th><th class="n">kg</th><th class="n">Cena</th><th class="n">€/km</th><th>Dokumenti</th><th>Plaćanje</th><th>Plaćeno</th><th></th></tr></thead><tbody>${
@@ -473,7 +636,7 @@ function viewFlota() {
   return `<div class="top"><h1>Flota · ${esc(mLabel(month))}</h1>${monthNav()}</div>${todoCard()}${tripFigs(list, S.trips)}
   <div class="grid2"><div class="card"><h2>Prihod po vozilu</h2><div class="bars">${per.length ? per.map(p => `<a class="r" href="#vozilo-${esc(p.v.id)}"><div><b>${esc(vLabel(p.v))}</b><small>${esc(p.v.driver || 'vozač nije unet')}</small></div><div class="t"><i style="width:${(p.rev / max * 100).toFixed(1)}%"></i></div><div class="v">${eur(p.rev)}<small>${p.n} tura · ${num(p.km)} km</small></div></a>`).join('') : '<div class="empty">Još nema vozila. Dodajte ih na kartici Vozila i vozači.</div>'}</div></div>
   <div class="card"><h2>Nalog i CMR za kombi</h2>${dropZone('trip', '', 'Ubaci transportni nalog')}${cmrZone('')}</div></div>
-  ${gmailCard('trip')}<div class="card"><div class="top" style="margin-bottom:8px"><h2 style="margin:0">Sve ture u mesecu</h2><button id="xls">Izvoz u Excel (.xlsx)</button></div>${tripRows(list, true)}</div>`;
+  ${gmailCard('trip')}<div class="card"><div class="top" style="margin-bottom:8px"><h2 style="margin:0">Flota · ture u mesecu</h2>${reportBar()}</div>${flotaGrid(list)}</div>`;
 }
 function viewVozilo(id) {
   const v = vName(id) || S.vehicles[0];
@@ -506,8 +669,7 @@ function viewLog() {
   <div class="card"><h2>Status pošiljki</h2><p style="margin:0 0 10px">Prevoznik odgovara na mejl sa nalogom (utovareno, na putu, istovareno, POD u prilogu). Claude čita odgovore, upisuje status u tabelu i čuva POD na Drive.</p>${mcp ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="stask" ${S.jobs.some(canAsk) ? '' : 'disabled'}>Pitaj sve prevoznike za status (${S.jobs.filter(canAsk).length})</button><button id="stchk" ${stBusy ? 'disabled' : ''}>${stBusy ? 'Proveravam…' : 'Proveri statuse iz mejlova'}</button></div>` : '<p class="note">Gmail nije dostupan u ovom prikazu.</p>'}<p class="note">Web link za prevoznike dolazi sa serverom.</p></div>
   <div class="card" style="grid-column:1/-1"><h2>Broj sledećeg izdatog naloga</h2><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end"><label class="f" style="max-width:220px">Sledeći broj<input id="nsell" type="number" min="1" step="1" inputmode="numeric" value="${esc(S.meta.nextSell)}"></label><button id="nsave">Sačuvaj</button><span class="note" style="margin:0 0 10px">Sledeći novi posao dobija broj <b id="nprev">PG-${today().slice(0, 4)}-${esc(S.meta.nextSell)}</b>, a posle njega brojevi idu redom.</span></div></div>
   <div class="card" style="grid-column:1/-1"><h2>Kako radi</h2><p style="margin:0">Svaki posao je jedan red: šta smo uzeli od klijenta i kome smo prodali. Otvorite red da unesete prevoznika i cenu, pa se prodajni nalog PG popuni sam; podatke možete izmeniti i preuzeti PDF.</p><p class="note">Sledeće: link za prevoznika (status uživo, CMR/POD), slanje emaila i račun preko Minimaxa.</p></div></div>
-  ${gmailCard('job')}<div class="card"><div class="top" style="margin-bottom:8px"><h2 style="margin:0">Uzeto i prodato</h2><button id="xls">Izvoz u Excel (.xlsx)</button></div>
-  ${list.length ? `<div class="scroll"><table><thead><tr><th>Naš br.</th><th>Klijent</th><th>Ruta</th><th class="n">Uzeto €</th><th>Prevoznik</th><th class="n">Prodato €</th><th class="n">Profit</th><th>Račun</th><th>Klijent platio</th><th>Mi platili</th><th>Status</th><th></th></tr></thead><tbody>${list.map(j => { const p = N(j.sellPrice) ? N(j.price) - N(j.sellPrice) : null; return `<tr class="click" data-job="${esc(j.id)}"><td><b>${esc(j.no)}</b><small>${esc(fd(j.from?.date))}</small></td><td>${esc(j.client?.name)}<small>${esc(j.orderNo)}</small></td><td>${esc(j.from?.city)} → ${esc(j.to?.city)}</td><td class="n">${eur(j.price)}</td><td>${esc(j.carrier?.name || '—')}<small>${esc(j.carrier?.truck || '')}</small></td><td class="n">${N(j.sellPrice) ? eur(j.sellPrice) : '—'}</td><td class="n ${p == null ? '' : p < 0 ? 'neg' : 'pos'}">${p == null ? '—' : eur(p)}</td><td style="white-space:nowrap">${invBtn('jobs', j)}</td><td><input type="checkbox" data-cp="${esc(j.id)}" ${j.clientPaid ? 'checked' : ''} aria-label="Klijent platio"> ${payPill(j, j.clientPaid)}</td><td><input type="checkbox" data-wp="${esc(j.id)}" ${j.carrierPaid ? 'checked' : ''} aria-label="Mi platili"> ${N(j.sellPrice) ? payPill({to: j.to, from: j.from, payDays: j.sellDays}, j.carrierPaid) : ''}</td><td>${stPill(j)}${canAsk(j) ? `<br><button class="del" data-ask="${esc(j.id)}" style="margin-top:4px">Pitaj status</button>` : ''}${j.statusAsked ? `<small>pitano ${esc(fd(j.statusAsked.slice(0, 10)))}</small>` : ''}</td><td><button class="del" data-del="jobs:${esc(j.id)}" aria-label="Obriši posao">Obriši</button></td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">Nema poslova u ovom mesecu.</div>'}</div>`;
+  ${gmailCard('job')}${invdocsCard()}<div class="card"><div class="top" style="margin-bottom:8px"><h2 style="margin:0">Logistika · poslovi u mesecu</h2>${reportBar()}</div>${logGrid(list)}</div>`;
 }
 
 /* ---------- sell order (job editor + document) ---------- */
@@ -1709,13 +1871,14 @@ function render() {
   if (route === 'posao') { const id = h.slice(6); if (editing === id && $('#jf')) return; editing = id; }
   else editing = null;
   const app = $('#app');
-  app.innerHTML = route === 'vozila' ? viewVozilo(h.slice(7)) + accessCard() : route === 'logistika' ? viewLog() : route === 'kontakti' ? viewKontakti() : route === 'opomene' ? viewOpomene() : route === 'odrzavanje' ? viewOdr() : route === 'gorivo' ? viewFuel() : route === 'posao' ? viewPosao(h.slice(6)) : viewFlota();
+  app.innerHTML = route === 'vozila' ? viewVozilo(h.slice(7)) + accessCard() : route === 'logistika' ? viewLog() : route === 'kontakti' ? viewKontakti() : route === 'opomene' ? viewOpomene() : route === 'zarada' ? viewZarada() : route === 'odrzavanje' ? viewOdr() : route === 'gorivo' ? viewFuel() : route === 'posao' ? viewPosao(h.slice(6)) : viewFlota();
   app.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { MS[mKey()] = mShift(month, +b.dataset.m); render(); });
   app.querySelectorAll('[data-sel]').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); const b = $('#link'); if (b) b.disabled = sel.size < 2; });
   $('#link') && ($('#link').onclick = () => { const ts = S.trips.filter(t => sel.has(t.id)); if (ts.some(t => t.groupId)) return toast('Neka od izabranih tura je već povezana. Prvo je razdvojite.'); openGroup(ts); });
   app.querySelectorAll('[data-grp]').forEach(p => p.onclick = e => { e.stopPropagation(); const g = S.groups.find(x => x.id === p.dataset.grp); const ts = S.trips.filter(t => t.groupId === p.dataset.grp); if (ts.length) openGroup(ts, g || {id: p.dataset.grp, vehicleId: ts[0].vehicleId, stops: defaultStops(ts), km: ts.reduce((a, t) => a + N(t.km), 0)}); });
-  app.querySelectorAll('tr[data-trip]').forEach(r => r.onclick = e => { if (e.target.type !== 'checkbox' && !e.target.closest('button')) openForm(S.trips.find(t => t.id === r.dataset.trip), 'trip', false); });
-  app.querySelectorAll('tr[data-job]').forEach(r => r.onclick = e => { if (e.target.type !== 'checkbox' && !e.target.closest('button')) location.hash = 'posao-' + r.dataset.job; });
+  bindGrids(app);
+  app.querySelectorAll('tr[data-trip]').forEach(r => r.onclick = e => { if (e.target.type !== 'checkbox' && !e.target.closest('button,input,select,a')) openForm(S.trips.find(t => t.id === r.dataset.trip), 'trip', false); });
+  app.querySelectorAll('tr[data-job]').forEach(r => r.onclick = e => { if (e.target.type !== 'checkbox' && !e.target.closest('button,input,select,a')) location.hash = 'posao-' + r.dataset.job; });
   app.querySelectorAll('[data-paid]').forEach(c => c.onchange = () => { const t = S.trips.find(x => x.id === c.dataset.paid); t.paid = c.checked; t.paidAt = c.checked ? today() : ''; put('trips', t); });
   app.querySelectorAll('[data-cp]').forEach(c => c.onchange = () => { const j = S.jobs.find(x => x.id === c.dataset.cp); j.clientPaid = c.checked; put('jobs', j); });
   app.querySelectorAll('[data-wp]').forEach(c => c.onchange = () => { const j = S.jobs.find(x => x.id === c.dataset.wp); j.carrierPaid = c.checked; put('jobs', j); });
@@ -1776,6 +1939,7 @@ render();
     if (col === 'trips' || col === 'vehicles') syncDriversSoon();
     render();
   }, e => { clearTimeout(timer); sync.textContent = 'Greška baze: ' + e.code; }));
+  ['costs', 'shared', 'reports', 'invdocs'].forEach(col => db.collection(col).onSnapshot(s => { S[col] = s.docs.map(d => ({...d.data(), id: d.id})); if (['zarada', 'logistika', 'flota'].includes(route) && !document.activeElement?.closest?.('.xl')) render(); }, () => {}));
   ['roles', 'join', 'drv'].forEach(col => db.collection(col).onSnapshot(s => { S[col] = s.docs.map(d => ({...d.data(), id: d.id})); if (col === 'roles') watchQueues(); if (col !== 'drv' || !s.metadata.fromCache) syncDriversSoon(); if (route === 'vozila') render(); }, () => {}));
   db.doc('meta/counters').onSnapshot(s => { if (s.exists) { S.meta = {...S.meta, ...s.data()}; if (route === 'kontakti' && document.activeElement?.id !== 'mtpl' && document.activeElement?.id !== 'msub') render(); } }, () => {});
 })();

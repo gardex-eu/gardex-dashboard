@@ -295,13 +295,141 @@ function create({ store, auth, Auth, readBody, send, fail }) {
     return { fileArgs: false, servers };
   }
 
+  /* ---------------- Drive: folderi i fajlovi (server sam, bez pregledača) ---------------- */
+  const FOLDER = "application/vnd.google-apps.folder";
+  const qv = v => String(v).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const safe = v => String(v || "").replace(/[\\/:*?"<>|\r\n]+/g, "-").replace(/\s+/g, " ").trim().slice(0, 120) || "bez-naziva";
+  async function ensurePath(names) {
+    let parent = "root", key = "";
+    for (const name of names) {
+      key += "/" + name;
+      let id = getS("folder:" + key);
+      if (id) {
+        try { const f = await gfetch(`${DR}/${id}?fields=id,trashed&supportsAllDrives=true`); if (f.trashed) id = ""; } catch (_) { id = ""; }
+      }
+      if (!id) {
+        const r = await gfetch(`${DR}?${new URLSearchParams({ q: `name = '${qv(name)}' and '${qv(parent)}' in parents and mimeType = '${FOLDER}' and trashed = false`, fields: "files(id)", pageSize: "1", supportsAllDrives: "true", includeItemsFromAllDrives: "true" })}`);
+        id = r.files && r.files[0] && r.files[0].id;
+        if (!id) id = (await drive.create_file({ title: name, parentId: parent, contentMimeType: FOLDER })).payload.id;
+        setS("folder:" + key, id);
+      }
+      parent = id;
+    }
+    return parent;
+  }
+  async function putFile(parentId, name, buf, type, existingId) {
+    if (existingId) {
+      try {
+        const r = await gfetch(`https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=media&fields=id,webViewLink&supportsAllDrives=true`, { method: "PATCH", headers: { "content-type": type }, body: buf });
+        return { id: r.id, url: r.webViewLink };
+      } catch (e) { if (!/not found|404/i.test(e.message)) throw e; }
+    }
+    const r = await drive.create_file({ title: name, parentId, contentMimeType: type, base64Content: buf.toString("base64") });
+    return { id: r.payload.id, url: r.payload.viewUrl };
+  }
+  const docsOf = col => store.list(col, { limit: 5000 }).docs.map(d => ({ ...d.data, id: d.id }));
+  const ljDate = (d = new Date()) => d.toLocaleString("sv-SE", { timeZone: "Europe/Ljubljana" }).slice(0, 10);
+  const ljHour = () => +new Date().toLocaleString("sv-SE", { timeZone: "Europe/Ljubljana", hour: "2-digit", hour12: false }).slice(0, 2);
+  const prevMonth = m => { const d = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 2, 1)); return d.toISOString().slice(0, 7); };
+
+  /* ---------------- Excel izveštaj meseca na Drive (svako veče + na dugme) ---------------- */
+  const tables = require("./pg-tables");
+  let reportBusy = false;
+  async function report(month, who = "server") {
+    if (!/^\d{4}-\d{2}$/.test(month)) throw new ToolErr("invalid_argument", "Neispravan mesec", 400);
+    if (!googleOn()) throw new ToolErr("server_not_connected", "Google nalog nije povezan na serveru.", 503);
+    if (reportBusy) throw new ToolErr("busy", "Izveštaj se već pravi, probaj za minut.", 409);
+    reportBusy = true;
+    try {
+      const costs = Object.fromEntries(docsOf("costs").map(c => [c.id, c]));
+      const sh = store.get("shared", month);
+      const buf = tables.workbook({ trips: docsOf("trips"), jobs: docsOf("jobs"), vehicles: docsOf("vehicles"), fuel: docsOf("fuel"), costs, shared: sh ? sh.data : null, today: ljDate() }, month);
+      const folder = await ensurePath(["PLANET GLOBAL", "Izveštaji", month]);
+      const name = `PLANET GLOBAL ${month}.xlsx`;
+      const prev = store.get("reports", month);
+      const f = await putFile(folder, name, buf, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", prev && prev.data.fileId);
+      const at = new Date().toISOString();
+      store.write([{ op: "merge", path: "reports/" + month, data: { month, fileId: f.id, url: f.url || "", folderUrl: "https://drive.google.com/drive/folders/" + folder, at, by: who } }], who);
+      return { url: f.url, at };
+    } finally { reportBusy = false; }
+  }
+
+  /* ---------------- Dokumenti prevoznika sa invoice mejla → Drive + Logistika ---------------- */
+  let invBusy = false;
+  async function invoiceSync(who = "server") {
+    if (!googleOn() || !slotOn("2")) return { skipped: true };
+    if (invBusy) return { busy: true };
+    invBusy = true;
+    let done; try { done = new Set(JSON.parse(getS("invmail_done") || "[]")); } catch (_) { done = new Set(); }
+    const out = { saved: 0, matched: 0 };
+    try {
+      const res = await searchSlot("2", { query: "has:attachment newer_than:30d -in:sent -in:drafts" }, 50);
+      const msgs = res.flatMap(t => t.messages).filter(m => !done.has(m.id)).slice(0, 25);
+      const jobs = docsOf("jobs");
+      for (const m of msgs) {
+        try {
+          const id = splitId(m.id).id;
+          const full = (await gmail.get_message({ messageId: m.id })).payload;
+          if (!full.attachments.length) { done.add(m.id); continue; }
+          const day = String(full.date || "").slice(0, 10) || ljDate();
+          const fromName = (String(full.sender || "").replace(/<[^>]*>/, "").replace(/"/g, "").trim() || full.sender || "posiljalac");
+          const fromEmail = ((String(full.sender || "").match(/[^\s<>"]+@[^\s<>"]+/) || [""])[0]).toLowerCase();
+          const folder = await ensurePath(["PLANET GLOBAL", "Dokumenti prevoznika", day.slice(0, 7), safe(`${day} ${fromName} - ${full.subject || "bez naslova"}`)]);
+          const files = [];
+          for (const a of full.attachments) {
+            const r = await gfetch(`${GM}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(a.attachmentId)}`, {}, "2");
+            const buf = Buffer.from(b64url(r.data), "base64");
+            const f = await putFile(folder, safe(a.filename || "prilog"), buf, a.mimeType || "application/octet-stream");
+            files.push({ name: a.filename || "prilog", url: f.url || "" });
+          }
+          const txt = `Od: ${full.sender}\nZa: ${full.to}\nDatum: ${full.date}\nNaslov: ${full.subject}\n\n${full.plaintextBody || full.snippet || ""}`;
+          await putFile(folder, "mejl.txt", Buffer.from(txt, "utf8"), "text/plain");
+          const folderUrl = "https://drive.google.com/drive/folders/" + folder;
+          // poveži sa poslom: broj PG-GGGG-N u naslovu, tekstu ili imenu fajla; inače po mejlu prevoznika
+          const hay = [full.subject, full.plaintextBody, ...full.attachments.map(a => a.filename)].join(" ");
+          const nums = [...hay.matchAll(/PG[\s\-_\/.]*(\d{4})[\s\-_\/.]*(\d{1,6})/gi)].map(x => `PG-${x[1]}-${+x[2]}`);
+          let job = jobs.find(j => nums.includes(String(j.no || "").toUpperCase()));
+          if (!job && fromEmail) { const c = jobs.filter(j => String(j.carrier?.email || "").toLowerCase() === fromEmail && !j.carrierDocsAt); if (c.length === 1) job = c[0]; }
+          const ops = [{ op: "set", path: "invdocs/" + safe(m.id).replace(/[^A-Za-z0-9_\-.~:@+]/g, "_"), data: { at: day, from: fromName, fromEmail, subject: full.subject || "", folderUrl, files, jobId: job ? job.id : "", jobNo: job ? job.no : "", createdAt: new Date().toISOString() } }];
+          if (job) {
+            ops.push({ op: "merge", path: "jobs/" + job.id, data: { carrierDocsAt: job.carrierDocsAt || day, carrierDocsUrl: folderUrl } });
+            job.carrierDocsAt = job.carrierDocsAt || day; out.matched++;
+          }
+          store.write(ops, "invoice-mejl");
+          done.add(m.id); out.saved++;
+        } catch (e) { console.error("Invoice mejl", m.id, e.message); if (e.code === "needs_reauth" || e.code === "server_not_connected") break; }
+      }
+    } finally {
+      setS("invmail_done", JSON.stringify([...done].slice(-3000)));
+      setS("invmail_at", new Date().toISOString());
+      invBusy = false;
+    }
+    return out;
+  }
+
+  /* ---------------- raspored: dokumenti na 20 min, Excel svako veče posle 22h ---------------- */
+  async function tick() {
+    try { if (googleOn() && slotOn("2")) await invoiceSync(); } catch (e) { console.error("Invoice sync:", e.message); }
+    try {
+      const today = ljDate();
+      if (googleOn() && ljHour() >= 22 && getS("report_day") !== today) {
+        const m = today.slice(0, 7);
+        await report(m);
+        if (+today.slice(8, 10) <= 10) await report(prevMonth(m)); // prošli mesec se osvežava još 10 dana (kasni računi)
+        setS("report_day", today);
+      }
+    } catch (e) { console.error("Noćni izveštaj:", e.message); }
+  }
+  setTimeout(tick, 60 * 1000);
+  setInterval(tick, 20 * 60 * 1000);
+
   /* ---------------- rute /api/pg/* ---------------- */
   async function route(req, res, p, m, user, url) {
     try {
       if (m === "GET" && p === "/api/pg/status") {
         const base = status(user);
         if (!user.perms.admin) return send(res, 200, base);
-        return send(res, 200, { ...base, googleSetup: googleSetup(), googleEmail: getS("google_email"), google2: googleSetup() && slotOn("2"), googleEmail2: getS("google2_email"), aiModel: AI_KEY ? ((await pickModels()).main || "nepoznat – proveri ključ") : "", redirectUri: PUBLIC_URL + "/oauth/google" });
+        return send(res, 200, { ...base, googleSetup: googleSetup(), googleEmail: getS("google_email"), google2: googleSetup() && slotOn("2"), googleEmail2: getS("google2_email"), invoiceSyncAt: getS("invmail_at"), aiModel: AI_KEY ? ((await pickModels()).main || "nepoznat – proveri ključ") : "", redirectUri: PUBLIC_URL + "/oauth/google" });
       }
       if (user.perms.driver) return fail(res, 403, "permission_denied", "Vozač nema pristup");
       if (p.startsWith("/api/pg/google/")) {
@@ -339,6 +467,15 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         catch (e) { console.error("AI greška:", e.code || "", e.message); throw e; }
       }
       if (m === "GET" && p === "/api/pg/mcp/tools") return send(res, 200, listTools());
+      if (m === "POST" && p === "/api/pg/report") {
+        if (!can(user, "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+        const b = await readBody(req, 1000);
+        return send(res, 200, await report(String(b.month || ljDate().slice(0, 7)), user.email));
+      }
+      if (m === "POST" && p === "/api/pg/invoice-sync") {
+        if (!can(user, "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+        return send(res, 200, await invoiceSync(user.email));
+      }
       if (m === "POST" && p === "/api/pg/mcp/call") {
         const b = await readBody(req, 40 * 1024 * 1024);
         const server = String(b.server || ""), tool = String(b.tool || ""), args = b.args || {};

@@ -38,6 +38,7 @@ const APPS = {
     cols: [
       ["*", "Sve ostalo"], ["vehicles", "Vozila"], ["trips", "Ture (flota)"], ["jobs", "Logistika (poslovi)"],
       ["contacts", "Kontakti i mailing"], ["fuel", "Gorivo"], ["groups", "Dotovari"], ["meta", "Podešavanja i brojači"],
+      ["costs", "Troškovi kombija (zarada)"], ["shared", "Zajednički troškovi"], ["invdocs", "Dokumenti sa invoice mejla"], ["reports", "Excel izveštaji"],
       ["roles", "Vozači – pristup"], ["join", "Prijave vozača"], ["drv", "Ture za aplikaciju vozača"], ["pub", "Javni podaci"],
     ],
   },
