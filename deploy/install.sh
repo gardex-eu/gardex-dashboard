@@ -21,15 +21,15 @@ echo "Mreža: $NET"
 say "2/5  Podešavanja (.env)"
 if [ ! -f .env ]; then
   SECRET="$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40)"
-  read -r -p "AnythingMCP API ključ za dugme 'Objavi odmah' (Enter = dodaćeš kasnije): " AMCPKEY || true
+  read -r -p "AnythingMCP API ključ servera Default, počinje sa mcp_ (Enter = dodaćeš kasnije): " AMCPKEY || true
   cat > .env <<EOF
 AMCP_NETWORK=$NET
 DASHBOARD_DOMAIN=$DOMAIN
 AGENT_MCP_SECRET=$SECRET
-AMCP_URL=https://77-216-144-204.sslip.io/mcp
+AMCP_URL=https://77-216-144-204.sslip.io/mcp/cmx0zwrl5000520ocxb8xo8i5
 AMCP_API_KEY=${AMCPKEY:-}
-AMCP_AUTH_HEADER=Authorization
-AMCP_AUTH_PREFIX=Bearer
+AMCP_AUTH_HEADER=X-API-Key
+AMCP_AUTH_PREFIX=
 EOF
   chmod 600 .env
   echo ".env napravljen."

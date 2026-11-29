@@ -70,7 +70,7 @@ bash /opt/gardex-dashboard/deploy/install.sh
 
 Skripta sama pronađe AnythingMCP mrežu i Caddy, doda HTTPS adresu dashboarda, pokrene ga i napravi tvoj CEO nalog (pita email i ime, ispiše privremenu lozinku). Na kraju ispiše **adresu MCP-a za agente** – nju dodaj u claude.ai kao custom konektor **Gardex baza**.
 
-API ključ za dugme „Objavi odmah“ (AnythingMCP → API keys) možeš uneti odmah ili kasnije u `/opt/gardex-dashboard/.env` (`AMCP_API_KEY=`), pa `cd /opt/gardex-dashboard && docker compose up -d`.
+API ključ za dugme „Objavi odmah“: AnythingMCP → **MCP Servers → Default → API keys → Generate** (ključ počinje sa `mcp_`). Upisuje se u `/opt/gardex-dashboard/.env` kao `AMCP_API_KEY=`, uz `AMCP_URL=https://77-216-144-204.sslip.io/mcp/cmx0zwrl5000520ocxb8xo8i5` i `AMCP_AUTH_HEADER=X-API-Key` (prazan `AMCP_AUTH_PREFIX`), pa `cd /opt/gardex-dashboard && docker compose up -d`.
 
 ### 5. Menadžeri
 

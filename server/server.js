@@ -20,7 +20,7 @@ const MCP_TOOLS = (process.env.MCP_ALLOWED_TOOLS || "facebook_pages_create_photo
 const store = new Store(path.join(DATA_DIR, "gardex.db"));
 const auth = new Auth(store);
 const mcp = new McpClient({ url: process.env.AMCP_URL, apiKey: process.env.AMCP_API_KEY,
-  authHeader: process.env.AMCP_AUTH_HEADER || "Authorization", authPrefix: process.env.AMCP_AUTH_PREFIX !== undefined ? (process.env.AMCP_AUTH_PREFIX.trim() ? process.env.AMCP_AUTH_PREFIX.trim() + " " : "") : "Bearer " });
+  authHeader: process.env.AMCP_AUTH_HEADER || "X-API-Key", authPrefix: process.env.AMCP_AUTH_PREFIX !== undefined ? (process.env.AMCP_AUTH_PREFIX.trim() ? process.env.AMCP_AUTH_PREFIX.trim() + " " : "") : "" });
 const agentMcp = createAgentMcp(store);
 
 if (!AGENT_SECRET || AGENT_SECRET.length < 24) console.warn("UPOZORENJE: AGENT_MCP_SECRET nije podešen (min 24 znaka) – MCP za agente je isključen.");
