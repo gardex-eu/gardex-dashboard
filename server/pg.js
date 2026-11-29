@@ -540,11 +540,14 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         const own = new Set([getS("google_email"), getS("google2_email"), "planetglobaltransport@gmail.com", "info.planetglobal@gmail.com", "invoiceplanetglobal@gmail.com", "planetglobal.dispo@gmail.com"].filter(Boolean).map(x => x.toLowerCase()));
         const slots = [""].concat(both && slotOn("2") ? ["2"] : []);
         const agg = new Map();
-        const add = (a, dir, ms) => {
+        const add = (a, dir, ms, info) => {
           if (own.has(a.email) || SKIP_ADDR.test(a.email)) return;
-          const x = agg.get(a.email) || { email: a.email, names: {}, sent: 0, recv: 0, first: ms, last: ms };
+          const x = agg.get(a.email) || { email: a.email, names: {}, sent: 0, recv: 0, inv: 0, first: ms, last: ms, samples: [] };
           if (a.name && !a.name.includes("@")) x.names[a.name] = (x.names[a.name] || 0) + 1;
-          x[dir]++; x.first = Math.min(x.first, ms); x.last = Math.max(x.last, ms); agg.set(a.email, x);
+          x[dir]++; x.first = Math.min(x.first, ms); x.last = Math.max(x.last, ms);
+          if (info.slot === "2" && dir === "recv") x.inv++;
+          if (x.samples.length < 8 && info.subject) x.samples.push({ d: dir, s: info.subject.slice(0, 140), n: (info.snippet || "").slice(0, 140), inv: info.slot === "2" });
+          agg.set(a.email, x);
         };
         for (const slot of slots) {
           const ids = []; let pageToken = "";
@@ -557,16 +560,41 @@ function create({ store, auth, Auth, readBody, send, fail }) {
           cImp.total += ids.length;
           await pool(ids, 6, async id => {
             try {
-              const m = await gfetch(`${GM}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence&metadataHeaders=Auto-Submitted`, {}, slot);
+              const m = await gfetch(`${GM}/messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Reply-To&metadataHeaders=List-Unsubscribe&metadataHeaders=Precedence&metadataHeaders=Auto-Submitted&metadataHeaders=Subject`, {}, slot);
               const H = n => hdr(m.payload, n), ms = +m.internalDate || Date.now();
               const bulk = H("List-Unsubscribe") || /bulk|list|junk/i.test(H("Precedence")) || /auto-/i.test(H("Auto-Submitted"));
-              if ((m.labelIds || []).includes("SENT")) for (const a of [...parseAddrs(H("To")), ...parseAddrs(H("Cc"))]) add(a, "sent", ms);
-              else if (!bulk) for (const a of [...parseAddrs(H("From")), ...parseAddrs(H("Reply-To"))]) add(a, "recv", ms);
+              const info = { slot, subject: H("Subject"), snippet: m.snippet };
+              if ((m.labelIds || []).includes("SENT")) for (const a of [...parseAddrs(H("To")), ...parseAddrs(H("Cc"))]) add(a, "sent", ms, info);
+              else if (!bulk) for (const a of [...parseAddrs(H("From")), ...parseAddrs(H("Reply-To"))]) add(a, "recv", ms, info);
             } catch (e) { if (e.code === "needs_reauth") throw e; }
             cImp.scanned++;
           });
         }
         cImp.found = agg.size;
+        // Razvrstavanje: KLIJENT = daje nam nalog (mi njemu fakturišemo), KUPAC (prevoznik) = njemu dajemo turu (šalje nam račun)
+        const RE_OURORDER = /\bPG[\s-]*\d{4}[\s-]*\d+\b|transport\s*order\s*PG|transportni\s*nalog/i;
+        const RE_THEIRORDER = /(purchase\s*order|transport\s*order|transportauftrag|frachtauftrag|ladeauftrag|speditionsauftrag|auftrag\s*nr|order\s*(no|nr|number)|nalog\s*za\s*prevoz|bestellung|zlecenie|ordine\s*di\s*trasporto)/i;
+        const RE_OURINV = /(ra[čc]un|invoice|rechnung|opomin|reminder|mahnung)/i;
+        const rule = x => {
+          const sent = x.samples.filter(a => a.d === "sent").map(a => a.s + " " + a.n), recv = x.samples.filter(a => a.d === "recv").map(a => a.s + " " + a.n);
+          if (x.inv > 0) return "prevoznik";
+          if (sent.some(t => RE_OURORDER.test(t)) || recv.some(t => RE_OURORDER.test(t))) return "prevoznik";
+          if (sent.some(t => RE_OURINV.test(t))) return "klijent";
+          if (recv.some(t => RE_THEIRORDER.test(t))) return "klijent";
+          return "";
+        };
+        for (const x of agg.values()) x.cls = rule(x);
+        const unsure = [...agg.values()].filter(x => !x.cls && x.samples.length);
+        if (AI_KEY && unsure.length) {
+          cImp.phase = "Claude razvrstava kontakte…";
+          for (let i = 0; i < unsure.length && i < 600; i += 40) {
+            const batch = unsure.slice(i, i + 40);
+            const prompt = `PLANET GLOBAL d.o.o. is a Slovenian road-freight company. It receives transport orders from CLIENTS (shippers/forwarders who give us loads; we invoice them) and gives loads to BUYERS = carriers/subcontractors (we send them our transport order "PG-YYYY-N"; they send us their invoice and CMR). For each email contact below, decide from the email subjects/snippets (direction: sent = we wrote to them, recv = they wrote to us) whether they are "klijent" (client who gives us orders), "kupac" (carrier we give loads to) or "ostalo" (anything else: suppliers, banks, authorities, private, unclear).\nReply only with one JSON object mapping each email to "klijent", "kupac" or "ostalo".\n\n` +
+              batch.map(x => `${x.email}:\n` + x.samples.map(a => ` - ${a.d}${a.inv ? " (invoice inbox)" : ""}: ${a.s} | ${a.n}`).join("\n")).join("\n\n");
+            try { const r = await ai({ id: "kontakti" }, { prompt, json: true, tier: "quick" }); for (const x of batch) { const v = r.json && r.json[x.email]; x.cls = v === "kupac" ? "prevoznik" : v === "klijent" ? "klijent" : ""; } }
+            catch (e) { console.error("Razvrstavanje kontakata:", e.message); break; }
+          }
+        }
         // tip po poslovima i turama
         const jobs = docsOf("jobs"), trips = docsOf("trips");
         const carriers = new Set(jobs.map(j => String(j.carrier?.email || "").toLowerCase()).filter(Boolean));
@@ -576,13 +604,13 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         for (const x of agg.values()) {
           const name = Object.entries(x.names).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
           const company = companyOf(name, x.email), personal = !name ? "" : !COMPANY_RE.test(name) ? name : (name.split(/\s+[|–-]\s+|\s*\|\s*/).find(p2 => p2 && !COMPANY_RE.test(p2)) || "").trim();
-          const type = carriers.has(x.email) ? "prevoznik" : clients.has(x.email) ? "klijent" : "kontakt";
+          const type = carriers.has(x.email) ? "prevoznik" : clients.has(x.email) ? "klijent" : (x.cls || "kontakt");
           const mail = { mailSent: x.sent, mailRecv: x.recv, mailCount: x.sent + x.recv, firstMail: new Date(x.first).toISOString().slice(0, 10), lastMail: new Date(x.last).toISOString().slice(0, 10) };
           const c = byMail.get(x.email);
           if (c) {
             const upd = { ...mail };
             if (!c.company && company) upd.company = company; if (!c.name && personal) upd.name = personal;
-            if (!c.type) upd.type = type; if (!c.source) upd.source = "gmail";
+            if (!c.type || (c.type === "kontakt" && type !== "kontakt")) upd.type = type; if (!c.source) upd.source = "gmail";
             ops.push({ op: "merge", path: "contacts/" + c.id, data: upd }); cImp.updated++;
           } else {
             const id = ("c-" + x.email).replace(/[^a-z0-9@._+-]/g, "-").replace(/-+/g, "-").slice(0, 120);
