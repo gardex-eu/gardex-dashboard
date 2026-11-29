@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Order status · PLANET GLOBAL</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#16181d;--mute:#6b6a65;--line:#e6e2d8;--gold:#c9a24a;--goldd:#9a7425;--ok:#1d7a46;--okbg:#e3f5ea;--bad:#b42318;--badbg:#fdecea}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Arial,sans-serif}
+header{background:#111214;color:#f3eee2;padding:16px}
+.wrap{max-width:640px;margin:0 auto;padding:0 16px}
+header .wrap{display:flex;align-items:center;gap:12px;padding:0}
+header svg{width:44px;height:44px;flex:none}
+header b{display:block;font-size:18px;letter-spacing:.5px}
+header small{color:#d9b45f;letter-spacing:2px;font-size:10px;font-weight:600}
+main{padding:18px 0 40px}
+.ref{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.ref .k{font-size:12px;color:var(--mute)}
+.ref .no{font-size:28px;font-weight:800;letter-spacing:.3px}
+.route{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;margin-top:10px;font-size:14px}
+.route div{background:#faf7ef;border-radius:10px;padding:8px 10px}
+.route i{font-style:normal;color:var(--goldd);font-weight:700}
+.route small{display:block;color:var(--mute);font-size:12px}
+.done-all{display:none;background:var(--ok);color:#fff;border-radius:14px;padding:16px;margin-bottom:14px;font-weight:600}
+.done-all.on{display:block}
+.step{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px;transition:background .2s,border-color .2s}
+.step.ok{background:var(--okbg);border-color:#9fd8b5}
+.step h2{margin:0 0 4px;font-size:18px;display:flex;gap:10px;align-items:center}
+.step h2 .n{width:28px;height:28px;border-radius:50%;background:#111214;color:#f3d48a;display:grid;place-items:center;font-size:14px;flex:none}
+.step.ok h2 .n{background:var(--ok);color:#fff}
+.step p{margin:4px 0 10px;color:var(--mute);font-size:14px}
+.state{font-weight:700;color:var(--ok);margin:6px 0}
+label.t{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+input[type=datetime-local]{width:100%;font:16px inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+button,.filebtn{display:flex;align-items:center;justify-content:center;width:100%;min-height:50px;margin-top:10px;border:0;border-radius:12px;background:#111214;color:#f3d48a;font:700 16px inherit;cursor:pointer;text-align:center}
+.step.ok button,.step.ok .filebtn{background:#fff;color:var(--ink);border:1px solid #9fd8b5;min-height:44px;font-weight:600}
+button:disabled{opacity:.5}
+.filebtn input{display:none}
+ul.files{list-style:none;margin:6px 0 0;padding:0;font-size:14px}
+ul.files li{padding:4px 0;border-top:1px dashed #b9e2c8}
+ul.files li:first-child{border-top:0}
+.warn{background:var(--badbg);border:1px solid #f5c2bd;color:#5c1510;border-radius:14px;padding:14px 16px;font-size:14px;margin-top:18px}
+.warn b{display:block;margin-bottom:4px;color:var(--bad)}
+.err{color:var(--bad);font-size:14px;margin-top:8px;min-height:1em}
+.prog{font-size:14px;color:var(--goldd);margin-top:8px}
+footer{color:var(--mute);font-size:12px;text-align:center;margin-top:24px}
+.chg{background:none!important;color:var(--goldd)!important;border:0!important;min-height:0!important;width:auto;margin:4px 0 0;padding:0;font-weight:600;font-size:14px;text-decoration:underline}
+</style>
+</head>
+<body>
+<header><div class="wrap"><svg viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="24" fill="#C9A24A"/><path d="M6 50 C 24 48, 14 30, 28 28 S 34 8, 52 6" fill="none" stroke="#F3EEE2" stroke-width="8" stroke-linecap="round"/></svg><div><b>PLANET GLOBAL</b><small>TRANSPORT &amp; LOGISTICS</small></div></div></header>
+<main class="wrap" id="app"><p>Loading…</p></main>
+<script>
+(function () {
+  "use strict";
+  const tok = location.pathname.split("/").pop();
+  const $ = s => document.querySelector(s);
+  const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fdt = iso => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }); };
+  const fd = d => d && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(8, 10) + "." + d.slice(5, 7) + "." + d.slice(0, 4) : (d || "");
+  const nowLocal = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  const isoLocal = iso => { const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  let J = null, editing = {};
+  async function call(method, url, body) {
+    const r = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-Gardex": "1" }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.message || "Error " + r.status);
+    return j;
+  }
+  function timeStep(n, key, step, title, hint) {
+    const v = J[key], ok = !!v && !editing[key];
+    return `<section class="step ${ok ? "ok" : ""}"><h2><span class="n">${ok ? "✓" : n}</span>${title}</h2>
+      ${ok ? `<div class="state">${step === "loaded" ? "Loaded" : "Unloaded"} · ${esc(fdt(v))}</div><button class="chg" data-chg="${key}">Change time</button>`
+           : `<p>${hint}</p><label class="t" for="t-${step}">Date and time</label><input type="datetime-local" id="t-${step}" value="${esc(v ? isoLocal(v) : nowLocal())}"><button data-st="${step}">${step === "loaded" ? "Confirm loading" : "Confirm unloading"}</button><div class="err" id="e-${step}"></div>`}</section>`;
+  }
+  function fileStep(n, kind, title, hint) {
+    const list = J[kind] || [], ok = list.length > 0;
+    return `<section class="step ${ok ? "ok" : ""}"><h2><span class="n">${ok ? "✓" : n}</span>${title}</h2>
+      ${ok ? `<div class="state">Received – thank you</div><ul class="files">${list.map(f => `<li>📄 ${esc(f.name)} <small>· ${esc(fdt(f.at))}</small></li>`).join("")}</ul>` : `<p>${hint}</p>`}
+      <label class="filebtn">${ok ? "+ Add another file" : kind === "cmr" ? "Upload CMR (photo or PDF)" : "Upload invoice (PDF or photo)"}<input type="file" data-up="${kind}" accept="application/pdf,image/*" multiple></label>
+      <div class="prog" id="p-${kind}"></div><div class="err" id="e-${kind}"></div></section>`;
+  }
+  function render() {
+    const all = J.loadedAt && J.deliveredAt && (J.cmr || []).length && (J.invoice || []).length;
+    $("#app").innerHTML = `
+      <div class="done-all ${all ? "on" : ""}">✓ Thank you! Everything is complete for order ${esc(J.no)}. We have received the status updates, the CMR and the invoice.</div>
+      <div class="ref"><div class="k">Transport order</div><div class="no">${esc(J.no)}</div>${J.carrier ? `<div class="k" style="margin-top:2px">${esc(J.carrier)}${J.truck ? " · " + esc(J.truck) : ""}</div>` : ""}
+        <div class="route"><div><i>A · Loading</i><br>${esc(J.from.city)}<small>${esc([fd(J.from.date), J.from.time].filter(Boolean).join(" · "))}</small></div><span>→</span><div><i>B · Unloading</i><br>${esc(J.to.city)}<small>${esc([fd(J.to.date), J.to.time].filter(Boolean).join(" · "))}</small></div></div>
+        ${J.goods ? `<div class="k" style="margin-top:10px">Goods: ${esc(J.goods)}</div>` : ""}</div>
+      ${timeStep(1, "loadedAt", "loaded", "Loading", "Confirm as soon as the goods are loaded.")}
+      ${timeStep(2, "deliveredAt", "delivered", "Unloading", "Confirm as soon as the goods are unloaded.")}
+      ${fileStep(3, "cmr", "CMR / POD", "Signed CMR or delivery note. A clear photo or office scan is enough – no originals needed.")}
+      ${fileStep(4, "invoice", "Invoice", `Your invoice for this transport. Please state our order number ${esc(J.no)} on the invoice.`)}
+      <div class="warn"><b>Please note – deductions</b>
+        Status updates for loading and unloading must be confirmed here within 30 minutes. If a status update is missing, we will deduct <b style="display:inline;color:inherit">EUR 30</b> from the agreed price.<br>
+        The CMR and the invoice must be uploaded within 12 hours after unloading. If they are late, we will deduct <b style="display:inline;color:inherit">EUR 30</b> from the agreed price.</div>
+      <footer>PLANET GLOBAL d.o.o. · Lucan 38, SI-6320 Portorož · planetglobal.dispo@gmail.com</footer>`;
+    document.querySelectorAll("[data-st]").forEach(b => b.onclick = async () => {
+      const step = b.dataset.st, v = $("#t-" + step).value; b.disabled = true;
+      try { J = await call("POST", `/api/t/${tok}/status`, { step, at: v ? new Date(v).toISOString() : "" }); editing = {}; render(); }
+      catch (e) { $("#e-" + step).textContent = e.message; b.disabled = false; }
+    });
+    document.querySelectorAll("[data-chg]").forEach(b => b.onclick = () => { editing[b.dataset.chg] = true; render(); });
+    document.querySelectorAll("[data-up]").forEach(inp => inp.onchange = async () => {
+      const kind = inp.dataset.up, files = [...inp.files]; if (!files.length) return;
+      const pr = $("#p-" + kind); let msg = "";
+      for (const [i, f] of files.entries()) {
+        pr.textContent = `Uploading ${i + 1}/${files.length}: ${f.name}…`;
+        try {
+          if (f.size > 20 * 1024 * 1024) throw new Error(f.name + " is too large (max 20 MB).");
+          const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(f); });
+          J = await call("POST", `/api/t/${tok}/upload`, { kind, name: f.name, type: f.type || (/\.pdf$/i.test(f.name) ? "application/pdf" : "image/jpeg"), data });
+        } catch (e) { msg = e.message; break; }
+      }
+      render(); if (msg) $("#e-" + kind).textContent = msg;
+    });
+  }
+  call("GET", `/api/t/${tok}`).then(j => { J = j; document.title = `${j.no} · Order status · PLANET GLOBAL`; render(); })
+    .catch(e => { $("#app").innerHTML = `<div class="ref"><b>Link not valid</b><p>${esc(e.message)}</p></div>`; });
+})();
+</script>
+</body>
+</html>

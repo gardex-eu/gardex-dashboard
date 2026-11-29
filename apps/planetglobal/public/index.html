@@ -174,6 +174,11 @@ table.xl{border-collapse:collapse;width:max-content;min-width:100%;font-size:13p
 .doc .row{display:grid;grid-template-columns:1.4fr 1fr;gap:12px;margin-bottom:12px}
 .doc .box{border:1px solid #e6e2d8;border-radius:10px;padding:10px 14px}
 .doc .rem{font-size:8.8px;color:#3b3d42;white-space:pre-wrap}
+.doc .track{display:grid;grid-template-columns:1fr auto;gap:14px;align-items:center;border:1.5px solid #c9a24a;border-radius:10px;padding:10px 14px;margin-bottom:12px;background:#fffdf6}
+.doc .track b{display:block;font-size:10.5px;margin-bottom:3px}
+.doc .track a{color:#9a7425;font-weight:700;font-size:10.5px;word-break:break-all;text-decoration:none}
+.doc .track small{display:block;font-size:8.6px;color:#3b3d42;margin-top:3px}
+.doc .track img{width:74px;height:74px;display:block}
 .doc .alerts{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
 .doc .alert{background:#fbf6e8;border-left:3px solid #c9a24a;border-radius:6px;padding:8px 12px;font-size:8.6px;line-height:1.4}
 .doc .alert b{display:block;font-size:9px;margin-bottom:3px}.doc .alert b+b{font-size:8.8px;font-weight:600;margin:0}
@@ -227,6 +232,7 @@ body.drv nav,body.drv #sync{display:none}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
@@ -528,6 +534,19 @@ function flotaGrid(list) {
   body += `<tr class="tt"><td class="rn">${++rn}</td><td colspan="3">UKUPNO MESEC</td><td class="n">${num(kg)}</td><td class="n">${eur(sum)}</td><td colspan="2"></td><td colspan="${cols.length - 8}">Nenaplaćeno ukupno: ${eur(open)}</td></tr>`;
   return `<div class="xlw"><table class="xl">${xlHead(cols)}<tbody>${body}</tbody></table></div><p class="note">Plavo popunjava Claude iz naloga, a žuta polja upisujete direktno u tabelu. Klik na red otvara ceo nalog.</p>`;
 }
+function trackCell(j) {
+  const t = j.track || {}, out = [], now = new Date();
+  const b = (ok, txt) => `<span class="pill ${ok ? 'ok' : ''}" style="display:inline-block;margin:0 3px 3px 0">${ok ? '✓ ' : ''}${esc(txt)}</span>`;
+  if (!j.trackToken) return '';
+  out.push(b(!!t.loadedAt, t.loadedAt ? 'Utovar ' + fd(t.loadedAt.slice(0, 10)) + ' ' + new Date(t.loadedAt).toTimeString().slice(0, 5) : 'Utovar'));
+  out.push(b(!!t.deliveredAt, t.deliveredAt ? 'Istovar ' + fd(t.deliveredAt.slice(0, 10)) + ' ' + new Date(t.deliveredAt).toTimeString().slice(0, 5) : 'Istovar'));
+  out.push(b((t.cmr || []).length, 'CMR')); out.push(b((t.invoice || []).length, 'Račun'));
+  const late = [];
+  if (!t.loadedAt && j.from?.date && j.from.date < today()) late.push('nema statusa utovara');
+  if (!t.deliveredAt && j.to?.date && j.to.date < today()) late.push('nema statusa istovara');
+  if (t.deliveredAt && (!(t.cmr || []).length || !(t.invoice || []).length) && now - new Date(t.deliveredAt) > 12 * 36e5) late.push('CMR/račun kasni');
+  return `<div style="white-space:normal;min-width:180px">${out.join('')}${late.length ? `<br><span class="pill late" title="Po nalogu: −30 € za svaki propust">${esc(late.join(', '))} · −30 €</span>` : ''}</div>`;
+}
 function logDue(j) { const ok = j.carrierDocsOk || ''; const due = ok ? addDays(ok, N(j.sellDays) || 45) : ''; let st = ''; if (due && !j.carrierPaid) { if (due < today()) st = 'late'; else if (addDays(today(), 5) >= due) st = 'soon'; } return {due, st}; }
 function logGrid(list) {
   const cols = ['Naš br.', 'Datum naloga', 'Kg', 'Cena € (klijent)', 'Utovar', 'Istovar', 'Nalogodavac', 'Referenca naloga', 'Naš račun br.', 'Naplaćeno', 'Prodato kome', 'Prodajna cena €', 'Profit €', 'Dokumenti primljeni', 'Odobreno', 'Rok plaćanja', 'Platili prevozniku', 'Status', null];
@@ -538,7 +557,7 @@ function logGrid(list) {
     kg += N(j.weightKg); inn += N(j.price); out += N(j.sellPrice); prof += p || 0; if (!j.clientPaid) owed += N(j.price); if (!j.carrierPaid) weOwe += N(j.sellPrice);
     const docs = j.carrierDocsAt ? `${esc(fd(j.carrierDocsAt))}${j.carrierDocsUrl ? ` <a href="${esc(j.carrierDocsUrl)}" target="_blank" rel="noopener" title="Folder sa dokumentima na Drive-u">📁</a>` : ''}` : '—';
     const okCell = j.carrierDocsOk ? inDate('jobs:' + j.id + ':carrierDocsOk', j.carrierDocsOk) : `<td class="in">${j.carrierDocsAt ? `<button class="mini pri" data-docok="${esc(j.id)}">Dokumenti OK</button>` : `<input data-ed="jobs:${esc(j.id)}:carrierDocsOk" type="date">`}</td>`;
-    return `<tr class="dr click ${i % 2 ? 'odd' : ''} ${st}" data-job="${esc(j.id)}"><td class="rn">${++rn}</td><td><b>${esc(j.no)}</b></td><td class="c ai">${esc(fd(j.orderDate || j.from?.date))}</td>${tdN(j.weightKg, num)}${tdN(j.price)}<td class="c ai">${esc(zcode(j.from))}</td><td class="c ai">${esc(zcode(j.to))}</td><td class="ai">${esc(j.client?.name)}</td><td class="ai">${esc(j.orderNo)}</td>${inTxt('jobs:' + j.id + ':invoiceNo', j.invoiceNo)}${inYN('jobs:' + j.id + ':clientPaid', j.clientPaid)}<td>${esc(j.carrier?.name || '—')}</td>${tdN(j.sellPrice)}<td class="n ${p == null ? '' : p < 0 ? 'neg' : 'pos'}">${p == null ? '—' : eur(p)}</td><td class="c">${docs}</td>${okCell}<td class="c"><b>${esc(fd(due) || '—')}</b></td>${inYN('jobs:' + j.id + ':carrierPaid', j.carrierPaid)}<td>${stPill(j)}${canAsk(j) ? ` <button class="del" data-ask="${esc(j.id)}">Pitaj status</button>` : ''}</td><td><button class="del" data-del="jobs:${esc(j.id)}" aria-label="Obriši posao">Obriši</button></td></tr>`;
+    return `<tr class="dr click ${i % 2 ? 'odd' : ''} ${st}" data-job="${esc(j.id)}"><td class="rn">${++rn}</td><td><b>${esc(j.no)}</b></td><td class="c ai">${esc(fd(j.orderDate || j.from?.date))}</td>${tdN(j.weightKg, num)}${tdN(j.price)}<td class="c ai">${esc(zcode(j.from))}</td><td class="c ai">${esc(zcode(j.to))}</td><td class="ai">${esc(j.client?.name)}</td><td class="ai">${esc(j.orderNo)}</td>${inTxt('jobs:' + j.id + ':invoiceNo', j.invoiceNo)}${inYN('jobs:' + j.id + ':clientPaid', j.clientPaid)}<td>${esc(j.carrier?.name || '—')}</td>${tdN(j.sellPrice)}<td class="n ${p == null ? '' : p < 0 ? 'neg' : 'pos'}">${p == null ? '—' : eur(p)}</td><td class="c">${docs}</td>${okCell}<td class="c"><b>${esc(fd(due) || '—')}</b></td>${inYN('jobs:' + j.id + ':carrierPaid', j.carrierPaid)}<td>${trackCell(j) || stPill(j)}${j.trackToken ? ` <button class="del" data-tlink="${esc(trackUrl(j))}" title="Kopiraj link za prevoznika">Link</button>` : ''}${canAsk(j) ? ` <button class="del" data-ask="${esc(j.id)}">Pitaj status</button>` : ''}</td><td><button class="del" data-del="jobs:${esc(j.id)}" aria-label="Obriši posao">Obriši</button></td></tr>`;
   }).join('');
   const tot = `<tr class="tt"><td class="rn">${++rn}</td><td colspan="2">UKUPNO MESEC</td><td class="n">${num(kg)}</td><td class="n">${eur(inn)}</td><td colspan="2"></td><td colspan="4">Klijenti duguju: ${eur(owed)}</td><td></td><td class="n">${eur(out)}</td><td class="n">${eur(prof)}</td><td colspan="${cols.length - 13}">Mi dugujemo prevoznicima: ${eur(weOwe)}</td></tr>`;
   return `<div class="xlw"><table class="xl">${xlHead(cols)}<tbody>${rows}${tot}</tbody></table></div><p class="note">Rok = odobreno + ${45} dana (ili rok upisan kod prevoznika). <span style="background:#F28B82;padding:0 6px;border-radius:4px">Crveno</span>: rok je prošao, a prevoznik nije plaćen. <span style="background:#FFE9A8;padding:0 6px;border-radius:4px">Žuto</span>: do roka 5 dana ili manje. Prevoznika i prodajnu cenu upisujete u nalogu (klik na red).</p>`;
@@ -602,6 +621,7 @@ function bindGrids(app) {
     await put(col, x);
   });
   app.querySelectorAll('[data-ed],[data-docok],[data-ivj],[data-ivok],[data-rep]').forEach(el => el.addEventListener('click', e => e.stopPropagation()));
+  app.querySelectorAll('[data-tlink]').forEach(b => b.onclick = async e => { e.stopPropagation(); try { await navigator.clipboard.writeText(b.dataset.tlink); toast('Link za prevoznika je kopiran.'); } catch (er) { prompt('Link za prevoznika:', b.dataset.tlink); } });
   app.querySelectorAll('[data-docok]').forEach(b => b.onclick = async e => { e.stopPropagation(); const j = S.jobs.find(x => x.id === b.dataset.docok); if (!j) return; const x = clone(j); x.carrierDocsOk = today(); await put('jobs', x); toast('Dokumenti odobreni. Rok plaćanja: ' + fd(addDays(today(), N(j.sellDays) || 45)) + '.'); });
   app.querySelectorAll('[data-ivok]').forEach(b => b.onclick = async () => {
     const d = S.invdocs.find(x => x.id === b.dataset.ivok), jid = app.querySelector(`[data-ivj="${b.dataset.ivok}"]`).value; if (!d || !jid) return toast('Izaberite posao.');
@@ -684,6 +704,14 @@ const REM_EN = 'We will charge additional costs if the obligations under this or
 const LOGO_D = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 60" width="660" height="120"><g transform="translate(2,2)"><circle cx="28" cy="28" r="24" fill="#C9A24A"/><path d="M6 50 C 24 48, 14 30, 28 28 S 34 8, 52 6" fill="none" stroke="#F3EEE2" stroke-width="8" stroke-linecap="round"/><path d="M6 50 C 24 48, 14 30, 28 28 S 34 8, 52 6" fill="none" stroke="#C9A24A" stroke-width="1.4" stroke-dasharray="3 3"/></g><text x="70" y="31" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="26" letter-spacing="1" fill="#F3EEE2">PLANET GLOBAL</text><text x="71" y="49" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="10" letter-spacing="3" fill="#D9B45F">TRANSPORT &amp; LOGISTICS</text></svg>');
 const LOGO = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 60" width="660" height="120" color="#111111"><g transform="translate(2,2)"><circle cx="28" cy="28" r="24" fill="#C9A24A"/><path d="M6 50 C 24 48, 14 30, 28 28 S 34 8, 52 6" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"/><path d="M6 50 C 24 48, 14 30, 28 28 S 34 8, 52 6" fill="none" stroke="#C9A24A" stroke-width="1.4" stroke-dasharray="3 3"/></g><text x="70" y="31" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="26" letter-spacing="1" fill="#111111">PLANET GLOBAL</text><text x="71" y="49" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="10" letter-spacing="3" fill="#9A7425">TRANSPORT &amp; LOGISTICS</text></svg>');
 
+const trackUrl = j => j.trackToken ? location.origin + '/t/' + j.trackToken : '';
+function qrData(text) { try { const q = qrcode(0, 'M'); q.addData(text); q.make(); return q.createDataURL(4, 2); } catch (e) { return ''; } }
+function trackBox(j) {
+  const u = trackUrl(j); if (!u) return '';
+  const qr = qrData(u);
+  return `<div class="track"><div><b>LIVE STATUS, CMR & INVOICE FOR ORDER ${esc(j.no)}</b><a href="${esc(u)}">${esc(u)}</a><small>Open this link (or scan the QR code) to confirm loading and unloading with time, and to upload the CMR and your invoice. No login needed.</small></div>${qr ? `<img src="${qr}" alt="QR">` : ''}</div>`;
+}
+const newToken = () => { const a = new Uint8Array(24); crypto.getRandomValues(a); return Array.from(a, b => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'[b % 56]).join(''); };
 function docHTML(j) {
   const c = j.carrier || {}, d = N(j.sellDays) || 45;
   const kv = rows => `<div class="kv">${rows.map(([k, v]) => `<i>${k}</i><span>${esc(v || '—')}</span>`).join('')}</div>`;
@@ -699,10 +727,11 @@ function docHTML(j) {
     <div class="stop"><div class="t"><span class="tag">B · UNLOADING</span><span class="when">${esc(when(j.to))}</span></div><div class="addr">${esc(j.to?.text || j.to?.city)}</div>${kv([['Contact person', j.to?.contact], ['Unloading ref.', j.to?.ref]])}</div>
   </div>
   <div class="row"><div class="box"><span class="k">Goods description</span><div class="v">${esc(j.sellGoods || j.goods || '—')}</div></div><div class="box"><span class="k">Customs clearance</span><div class="v">${esc(j.customs || '—')}</div></div></div>
-  <div class="alerts"><div class="alert"><b>Status update · planetglobal.dispo@gmail.com</b><b>Status update after loading and delivery is required. If we do not receive the information within 30 minutes, we will issue a 30 EUR deduction from the agreed order price.</b></div><div class="alert"><b>Invoice + CMR · invoiceplanetglobal@gmail.com</b><b>Invoice and CMR by email within 12 hours after delivery at the latest. If they are not sent, we will issue a 30 EUR deduction from the agreed order price.</b></div></div>
+  ${trackBox(j)}
+  <div class="alerts"><div class="alert"><b>Status update · via the link above</b><b>Confirm loading and unloading with time via the link above within 30 minutes. If the status update is missing, we will issue a 30 EUR deduction from the agreed order price.</b></div><div class="alert"><b>Invoice + CMR · via the link above</b><b>Upload the invoice and CMR via the link above (or send them to invoiceplanetglobal@gmail.com) within 12 hours after unloading. If they are late, we will issue a 30 EUR deduction from the agreed order price.</b></div></div>
   <div class="box"><span class="tag">CARRIER / TRANSPORT COMPANY</span><div class="carrier" style="margin-top:8px"><div><span class="k">Company</span><span class="v">${esc(c.name || '—')}</span></div><div><span class="k">Contact person</span><span class="v">${esc(c.contact || '—')}</span></div><div><span class="k">E-mail</span><span class="v">${esc(c.email || '—')}</span></div><div><span class="k">Address</span><span class="v">${esc(c.address || '—')}</span></div><div><span class="k">Truck No.</span><span class="v">${esc(c.truck || '—')}</span></div><div><span class="k">Other</span><span class="v">${esc(c.other || '—')}</span></div></div></div>
   <div class="pricebar"><div class="p"><small>PRICE</small>${esc(N(j.sellPrice) ? num(j.sellPrice) + ' EUR' : '—')}</div><div><b>ALL-IN FREIGHT PRICE INCL. DEMURRAGE IS AGREED</b> – payable within <b>${d} days after receipt of the invoice and the OFFICE-SCANNED documents</b> (confirmed CMR, delivery note, etc.). <b>Originals are NOT required.</b> Please state our order number ${esc(j.no)} on the invoice.${j.skonto ? ` <b>DISCOUNT: ${esc(j.skonto)}</b>` : ''}</div></div>
-  <div class="scan"><b>Office-scanned documents, clearly legible and in excellent quality, are sufficient – we do NOT need the originals.</b> Send the invoice and CMR to invoiceplanetglobal@gmail.com.</div>
+  <div class="scan"><b>Office-scanned documents, clearly legible and in excellent quality, are sufficient – we do NOT need the originals.</b> Upload them via the link above, or send them to invoiceplanetglobal@gmail.com.</div>
   <div class="box" style="margin-top:12px"><span class="k">Remarks · Additional instructions</span><div class="rem">${esc(j.remarks || REM_EN)}</div></div>
   </div>${foot(1)}</div>
   <div class="doc pbreak">${band}<div class="body">
@@ -730,6 +759,7 @@ function viewPosao(id) {
 }
 function bindPosao(j) {
   let tm;
+  if (!j.trackToken && db) { j.trackToken = newToken(); db.doc('jobs/' + j.id).set(clone(j)).then(() => { if ($('#pv')) $('#pv').innerHTML = docHTML(j); }).catch(() => {}); }
   const read = () => { const o = clone(j); $('#jf').querySelectorAll('[data-p]').forEach(i => setP(o, i.dataset.p, i.type === 'number' ? (i.value === '' ? '' : N(i.value)) : i.value)); return o; };
   const live = () => { const o = read(); $('#pv').innerHTML = docHTML(o); const p = N(o.sellPrice) ? N(o.price) - N(o.sellPrice) : null; $('#fs').textContent = N(o.sellPrice) ? eur(o.sellPrice) : '—'; $('#fp').textContent = p == null ? '—' : eur(p); return o; };
   $('#jf').oninput = () => { live(); clearTimeout(tm); tm = setTimeout(saveJ, 900); };
@@ -750,8 +780,8 @@ function bindPosao(j) {
   };
   $('#mail').onclick = () => {
     const o = live(), c = o.carrier || {};
-    const body = `Pozdravljeni / Hello${c.contact ? ' ' + c.contact : ''},\n\nv prilogi pošiljamo transportni nalog ${o.no} (${o.from?.city} → ${o.to?.city}, nalaganje ${fd(o.from?.date)}). Prosimo za pisno potrditev in registrsko številko vozila.\nPlease find attached transport order ${o.no}. Please confirm in writing and send the truck registration number.\n\nSTATUS: prosimo, odgovorite na ta email ob vsakem koraku / please reply to this email at every step:\nNALOŽENO / LOADED · NA POTI / ON THE WAY (+ ETA) · RAZLOŽENO / UNLOADED · POD v prilogi / POD attached.\nStatus: planetglobal.dispo@gmail.com\nRačun in CMR / Invoice and CMR: invoiceplanetglobal@gmail.com\n\nLep pozdrav / Best regards,\n${o.issuedBy}\nPLANET GLOBAL d.o.o.`;
-    mailDialog({title: 'Pošalji nalog prevozniku', to: c.email || '', subject: `Transportni nalog / Transport order ${o.no}`, body, pdf: () => makePdf(o), pdfName: `${o.no || 'nalog'}.pdf`,
+    const body = `Hello${c.contact ? ' ' + c.contact : ''},\n\nplease find attached transport order ${o.no} (${o.from?.city || ''} → ${o.to?.city || ''}, loading ${fd(o.from?.date)}).\nPlease confirm the order in writing and send us the truck registration number.\n\nLIVE STATUS, CMR AND INVOICE – please use this link for order ${o.no}:\n${trackUrl(o) || '(link will be added)'}\n• confirm LOADING and UNLOADING with time (within 30 minutes),\n• upload the CMR and your invoice (within 12 hours after unloading).\nOffice-scanned documents are enough – we do not need the originals.\n\nMissing status updates or late CMR/invoice: EUR 30 deduction each, as stated in the order.\n\nBest regards,\n${o.issuedBy || 'PLANET GLOBAL'}\nPLANET GLOBAL d.o.o. · planetglobal.dispo@gmail.com`;
+    mailDialog({title: 'Pošalji nalog prevozniku', to: c.email || '', subject: `Transport order ${o.no} – PLANET GLOBAL`, body, pdf: () => makePdf(o), pdfName: `${o.no || 'nalog'}.pdf`,
       done: async to => { j.sentAt = new Date().toISOString(); j.sentTo = to; if (j.status === 'uzeto') j.status = 'prodato'; await put('jobs', j); if (drive) driveSave('jobs', j.id, new File([await makePdf(o)], `${o.no}.pdf`, {type: 'application/pdf'}), 'Izdati nalozi', 'izdat nalog'); }});
   };
   if (j.sentAt) $('#mail').textContent = 'Poslato ' + fd(j.sentAt.slice(0, 10)) + ' · pošalji ponovo';

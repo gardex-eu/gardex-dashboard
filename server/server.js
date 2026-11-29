@@ -142,6 +142,8 @@ async function route(req, res) {
   }
   // Google prijava (povratak sa accounts.google.com) – bez kolačića, proverava se jednokratni "state"
   if (pg && m === "GET" && p === "/oauth/google") return pg.oauthCallback(req, res, url);
+  // link za prevoznika (bez prijave): /t/<token> i /api/t/<token>
+  if (pg && (p.startsWith("/t/") || p.startsWith("/api/t/"))) return pg.publicRoute(req, res, p, m, url);
   if (m === "GET" && p.startsWith("/thumbs/")) {
     if (!user) return fail(res, 401, "unauthenticated", "Prijavi se");
     const id = p.slice(8).replace(/\.jpg$/, "");

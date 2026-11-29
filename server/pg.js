@@ -423,6 +423,83 @@ function create({ store, auth, Auth, readBody, send, fail }) {
   setTimeout(tick, 60 * 1000);
   setInterval(tick, 20 * 60 * 1000);
 
+  /* ---------------- Link za prevoznika: status utovara/istovara, CMR i račun (bez prijave) ---------------- */
+  const fs = require("node:fs"), path = require("node:path");
+  const TRACK_HTML = path.join(__dirname, "..", "apps", "planetglobal", "public", "track.html");
+  const tHits = new Map();
+  const tLimited = ip => { const now = Date.now(), a = (tHits.get(ip) || []).filter(t => now - t < 60000); a.push(now); tHits.set(ip, a); return a.length > 60; };
+  function jobByToken(tok) {
+    if (!/^[A-Za-z0-9]{16,64}$/.test(tok || "")) return null;
+    const r = store.list("jobs", { where: [{ field: "trackToken", op: "==", value: tok }], limit: 1 });
+    return r.docs[0] ? { ...r.docs[0].data, id: r.docs[0].id, _v: r.docs[0].version } : null;
+  }
+  const cityOf = st => { if (!st) return ""; return String(st.city || st.text || "").split("\n")[0].slice(0, 60); };
+  function publicView(j) {
+    const t = j.track || {};
+    return { no: j.no || "", ref: j.no || "", carrier: j.carrier?.name || "", truck: j.carrier?.truck || "",
+      from: { city: cityOf(j.from), date: j.from?.date || "", time: j.from?.time || "" }, to: { city: cityOf(j.to), date: j.to?.date || "", time: j.to?.time || "" },
+      goods: j.sellGoods || j.goods || "", loadedAt: t.loadedAt || "", deliveredAt: t.deliveredAt || "",
+      cmr: (t.cmr || []).map(f => ({ name: f.name, at: f.at })), invoice: (t.invoice || []).map(f => ({ name: f.name, at: f.at })) };
+  }
+  const ST_NEXT = { loaded: "utovareno", delivered: "istovareno" };
+  function withStatus(j, s, note) { const log = [...(j.statusLog || []), { date: new Date().toISOString(), status: s, note: note || "", source: "prevoznik (link)" }].slice(-40); return { status: s, statusLog: log }; }
+  async function publicRoute(req, res, p, m, url) {
+    const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+    if (m === "GET" && /^\/t\/[A-Za-z0-9]+$/.test(p)) {
+      return fs.readFile(TRACK_HTML, (e, b) => e ? fail(res, 404, "not_found", "Nema") : send(res, 200, b, { "Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex" }));
+    }
+    const mm = p.match(/^\/api\/t\/([A-Za-z0-9]+)(\/(status|upload))?$/);
+    if (!mm) return fail(res, 404, "not_found", "Nema");
+    if (tLimited(ip)) return fail(res, 429, "rate_limited", "Too many requests, please wait a minute.");
+    const j = jobByToken(mm[1]);
+    if (!j) return fail(res, 404, "not_found", "This link is not valid. Please contact planetglobal.dispo@gmail.com.");
+    try {
+      if (m === "GET" && !mm[2]) return send(res, 200, publicView(j));
+      if (m !== "POST" || req.headers["x-gardex"] !== "1") return fail(res, 403, "forbidden", "Forbidden");
+      if (mm[3] === "status") {
+        const b = await readBody(req, 5000);
+        const step = b.step === "delivered" ? "delivered" : b.step === "loaded" ? "loaded" : "";
+        if (!step) return fail(res, 400, "invalid_argument", "Unknown step");
+        let at = String(b.at || "");
+        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(at)) at = new Date().toISOString();
+        const key = step === "loaded" ? "loadedAt" : "deliveredAt";
+        const track = { ...(j.track || {}), [key]: at, [key + "Reported"]: new Date().toISOString() };
+        store.write([{ op: "merge", path: "jobs/" + j.id, data: { track, ...withStatus(j, ST_NEXT[step], step === "loaded" ? "Utovareno (link)" : "Istovareno (link)") } }], "prevoznik:" + (j.carrier?.name || "link"));
+        return send(res, 200, publicView({ ...j, track }));
+      }
+      if (mm[3] === "upload") {
+        const b = await readBody(req, 26 * 1024 * 1024);
+        const kind = b.kind === "invoice" ? "invoice" : b.kind === "cmr" ? "cmr" : "";
+        if (!kind || typeof b.data !== "string" || !b.data) return fail(res, 400, "invalid_argument", "Missing file");
+        const type = String(b.type || "application/octet-stream");
+        if (!/^(application\/pdf|image\/(jpeg|png|webp|heic|heif))$/i.test(type)) return fail(res, 400, "invalid_argument", "Please upload a PDF or a photo (JPG/PNG).");
+        const buf = Buffer.from(b.data, "base64");
+        if (buf.length > 20 * 1024 * 1024) return fail(res, 400, "invalid_argument", "File is too large (max 20 MB).");
+        const t0 = j.track || {};
+        if ((t0.cmr || []).length + (t0.invoice || []).length >= 30) return fail(res, 400, "invalid_argument", "Too many files for this order.");
+        if (!googleOn()) return fail(res, 503, "unavailable", "Upload is temporarily unavailable. Please send the documents to invoiceplanetglobal@gmail.com.");
+        const month = String(j.month || j.from?.date || new Date().toISOString()).slice(0, 7);
+        const folder = await ensurePath(["PLANET GLOBAL", "Logistika", month, safe(j.no || j.id), "Prevoznik - CMR i racun"]);
+        const ext = (String(b.name || "").match(/\.[A-Za-z0-9]{2,5}$/) || [type === "application/pdf" ? ".pdf" : ".jpg"])[0];
+        const name = safe(`${kind === "cmr" ? "CMR" : "Racun"} ${j.no || ""} ${new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "-")}${ext}`);
+        const f = await putFile(folder, name, buf, type);
+        const at = new Date().toISOString();
+        const cur = (jobByToken(mm[1]) || j).track || {};
+        const track = { ...cur, [kind]: [...(cur[kind] || []), { name, url: f.url || "", at, orig: String(b.name || "").slice(0, 120) }], [kind + "At"]: cur[kind + "At"] || at };
+        const data = { track, carrierDocsUrl: "https://drive.google.com/drive/folders/" + folder };
+        if (track.cmr?.length && track.invoice?.length && !j.carrierDocsAt) data.carrierDocsAt = at.slice(0, 10);
+        if (kind === "cmr" && !["pod", "zatvoreno"].includes(j.status)) Object.assign(data, withStatus(j, "pod", "CMR / POD poslat (link)"));
+        store.write([{ op: "merge", path: "jobs/" + j.id, data }], "prevoznik:" + (j.carrier?.name || "link"));
+        return send(res, 200, publicView({ ...j, track }));
+      }
+      return fail(res, 404, "not_found", "Nema");
+    } catch (e) {
+      if (e instanceof ToolErr) return fail(res, e.status, e.code, e.message);
+      if (e && e.code === "invalid_argument") return fail(res, 400, "invalid_argument", e.message);
+      console.error("Track link:", e); return fail(res, 500, "internal", "Something went wrong, please try again or email invoiceplanetglobal@gmail.com.");
+    }
+  }
+
   /* ---------------- rute /api/pg/* ---------------- */
   async function route(req, res, p, m, user, url) {
     try {
@@ -503,7 +580,7 @@ function create({ store, auth, Auth, readBody, send, fail }) {
     }
   }
 
-  return { route, status, oauthCallback };
+  return { route, status, oauthCallback, publicRoute };
 }
 
 module.exports = { create };
