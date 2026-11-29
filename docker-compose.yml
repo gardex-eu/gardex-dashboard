@@ -1,0 +1,17 @@
+services:
+  app:
+    build: .
+    container_name: gardex-dashboard
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
+    networks:
+      - amcp
+
+# Dashboard radi u istoj Docker mreži kao AnythingMCP, da bi ga njegov Caddy (HTTPS) video.
+# Ime mreže upisuje deploy/install.sh u .env (AMCP_NETWORK).
+networks:
+  amcp:
+    external: true
+    name: ${AMCP_NETWORK:-anythingmcp_default}

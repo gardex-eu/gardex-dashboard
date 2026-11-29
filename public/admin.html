@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Korisnici i dozvole · Gardex</title>
+<link rel="icon" href="/favicon.svg">
+<style>
+  :root{color-scheme:light}
+  *{box-sizing:border-box}
+  body{margin:0;background:#f4f5f7;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#111827}
+  header{display:flex;align-items:center;justify-content:space-between;padding:14px 22px;background:#fff;border-bottom:1px solid #e5e7eb}
+  header h1{font-size:17px;margin:0}
+  header a{color:#111827;text-decoration:none;border:1px solid #d1d5db;padding:7px 12px;border-radius:8px;background:#fff}
+  main{max-width:1100px;margin:0 auto;padding:22px}
+  section{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 20px;margin-bottom:18px}
+  h2{font-size:15px;margin:0 0 4px}.hint{color:#6b7280;font-size:13px;margin:0 0 14px}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:8px 8px;border-bottom:1px solid #f0f1f3;vertical-align:middle}
+  th{font-size:12px;color:#6b7280;font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+  input,select{font:inherit;padding:7px 9px;border:1px solid #d1d5db;border-radius:8px;background:#fff}
+  button{font:inherit;padding:7px 12px;border:1px solid #d1d5db;border-radius:8px;background:#fff;cursor:pointer}
+  button.pri{background:#111827;color:#fff;border-color:#111827}
+  button.danger{color:#b91c1c;border-color:#fecaca}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .pw{margin-top:12px;padding:12px 14px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px}
+  .pw code{font-size:15px;font-weight:700;background:#fff;padding:3px 8px;border-radius:6px;border:1px solid #a7f3d0;user-select:all}
+  .muted{color:#6b7280}.off{opacity:.55}
+  .scroll{overflow-x:auto}
+  .perm select{padding:5px 6px;font-size:13px}
+  .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#111827;color:#fff;padding:10px 16px;border-radius:9px;z-index:99}
+  .toast.err{background:#b91c1c}
+</style>
+</head>
+<body>
+<header><h1>Korisnici i dozvole</h1><a href="/">← Nazad na kontrolni centar</a></header>
+<main>
+  <section>
+    <h2>Korisnici</h2>
+    <p class="hint">Novi korisnik dobija privremenu lozinku koja se prikaže samo jednom. Pošalji mu je lično (ne mejlom zajedno sa adresom), a on je menja posle prve prijave.</p>
+    <div class="scroll"><table id="users"><thead><tr><th>Ime</th><th>Email</th><th>Uloga</th><th>Aktivan</th><th>Poslednja prijava</th><th></th></tr></thead><tbody></tbody></table></div>
+    <h2 style="margin-top:18px">Dodaj korisnika</h2>
+    <form id="add" class="row" style="margin-top:8px">
+      <input id="a-name" placeholder="Ime i prezime" required>
+      <input id="a-email" type="email" placeholder="email" required>
+      <select id="a-role"></select>
+      <button class="pri" type="submit">Dodaj</button>
+    </form>
+    <div id="pwbox"></div>
+  </section>
+
+  <section>
+    <h2>Uloge i dozvole</h2>
+    <p class="hint">Za svaku ulogu i svaki deo baze: <b>izmena</b> (čita i menja), <b>pregled</b> (samo čita) ili <b>nema</b>. Red „Sve ostalo“ važi za sve što nije posebno navedeno. „Administrator“ može da upravlja korisnicima i ulogama.</p>
+    <div class="scroll"><table id="roles"></table></div>
+    <div class="row" style="margin-top:12px">
+      <button class="pri" id="saveRoles" type="button">Sačuvaj dozvole</button>
+      <input id="newRole" placeholder="nova uloga (npr. prodaja)">
+      <button id="addRole" type="button">Dodaj ulogu</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Istorija izmena</h2>
+    <p class="hint">Ko je šta menjao (poslednjih 200). Agenti se vode kao „agent“.</p>
+    <div class="row" style="margin-bottom:10px"><button id="loadAudit" type="button">Prikaži</button><a href="/api/admin/export"><button type="button">Preuzmi celu bazu (JSON)</button></a></div>
+    <div class="scroll"><table id="audit"></table></div>
+  </section>
+</main>
+<script>
+(function(){
+"use strict";
+const H = {"Content-Type":"application/json","X-Gardex":"1"};
+async function api(method, url, body){
+  const r = await fetch(url,{method,headers:H,body:body===undefined?undefined:JSON.stringify(body)});
+  if(r.status===401){ location.href="/login"; throw new Error("Prijavi se"); }
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.message||("HTTP "+r.status));
+  return j;
+}
+function toast(t, bad){ const d=document.createElement("div"); d.className="toast"+(bad?" err":""); d.textContent=t; document.body.append(d); setTimeout(()=>d.remove(),3500); }
+function el(tag, attrs, text){ const e=document.createElement(tag); for(const [k,v] of Object.entries(attrs||{})){ if(v!==false && v!==undefined) e.setAttribute(k, v===true?"":v); } if(text!==undefined) e.textContent=text; return e; }
+const COLS = [
+  ["*","Sve ostalo"],["products","Lager (proizvodi)"],["moves","Lager (kretanja)"],["orders","Prodaja (porudžbine)"],
+  ["leads","Leadovi"],["msgs","Inbox poruke"],["calls","Pozivi"],["docs","Računi i dobavnice (Gardex)"],["mxracuni","Svi računi firme (Minimax)"],
+  ["posts","Objave (FB/IG)"],["kampanje","Kampanje"],["ads","Reklame – podaci"],["listings","Oglasi"],["todos","To-do"],["recs","Preporuke"],
+  ["reports","Izveštaji"],["settings","Podešavanja"]
+];
+let S = {users:[], roles:[]};
+
+async function load(){
+  S = await api("GET","/api/admin/users");
+  try{ const c = await api("GET","/api/admin/collections"); for(const {col} of c.collections){ if(!COLS.find(x=>x[0]===col)) COLS.push([col,col]); } }catch(_){}
+  renderUsers(); renderRoles();
+}
+function roleSelect(val){ const s=el("select"); for(const r of S.roles){ const o=el("option",{value:r.name},r.label); if(r.name===val) o.selected=true; s.append(o); } return s; }
+function fmt(d){ if(!d) return "—"; const x=new Date(d); return x.toLocaleDateString("sr-Latn")+" "+x.toLocaleTimeString("sr-Latn",{hour:"2-digit",minute:"2-digit"}); }
+function showPw(email, pw){
+  const box=document.getElementById("pwbox"); box.textContent="";
+  const d=el("div",{class:"pw"}); d.append(document.createTextNode("Privremena lozinka za "+email+": "), el("code",{},pw), el("div",{class:"muted",style:"margin-top:6px;font-size:12px"},"Prikazuje se samo sada. Kopiraj je i pošalji korisniku."));
+  box.append(d);
+}
+function renderUsers(){
+  const tb=document.querySelector("#users tbody"); tb.textContent="";
+  for(const u of S.users){
+    const tr=el("tr",{class:u.active?"":"off"});
+    const name=el("input",{value:u.name}); name.onchange=()=>patch(u.id,{name:name.value});
+    const rs=roleSelect(u.role); rs.onchange=()=>patch(u.id,{role:rs.value});
+    const act=el("input",{type:"checkbox",checked:!!u.active}); act.onchange=()=>patch(u.id,{active:act.checked});
+    const reset=el("button",{type:"button"},"Nova lozinka");
+    reset.onclick=async()=>{ if(!confirm("Napraviti novu privremenu lozinku za "+u.email+"? Stara prestaje da važi i korisnik se odjavljuje.")) return; try{ const r=await api("POST","/api/admin/users/"+u.id+"/password"); showPw(u.email,r.password); }catch(e){ toast(e.message,true); } };
+    const tds=[name, document.createTextNode(u.email), rs, act, document.createTextNode(fmt(u.last_login)), reset].map(x=>{ const td=el("td"); td.append(x); return td; });
+    tr.append(...tds); tb.append(tr);
+  }
+  const ar=document.getElementById("a-role"); ar.textContent=""; for(const r of S.roles){ const o=el("option",{value:r.name},r.label); if(r.name==="manager") o.selected=true; ar.append(o); }
+}
+async function patch(id, data){ try{ await api("PATCH","/api/admin/users/"+id,data); toast("Sačuvano"); }catch(e){ toast(e.message,true); } await load(); }
+document.getElementById("add").onsubmit=async ev=>{
+  ev.preventDefault();
+  const email=document.getElementById("a-email").value;
+  try{ const r=await api("POST","/api/admin/users",{name:document.getElementById("a-name").value,email,role:document.getElementById("a-role").value}); showPw(email,r.password); ev.target.reset(); await load(); }
+  catch(e){ toast(e.message,true); }
+};
+
+function renderRoles(){
+  const t=document.getElementById("roles"); t.textContent="";
+  const head=el("tr"); head.append(el("th",{},"Deo baze")); for(const r of S.roles){ const th=el("th"); const inp=el("input",{value:r.label,"data-label":r.name,style:"width:120px"}); th.append(inp); if(r.name!=="ceo"){ const del=el("button",{type:"button",class:"danger",style:"margin-left:4px;padding:4px 8px"},"×"); del.title="Obriši ulogu"; del.onclick=async()=>{ if(!confirm("Obrisati ulogu "+r.label+"?")) return; try{ await api("DELETE","/api/admin/roles/"+r.name); await load(); }catch(e){ toast(e.message,true); } }; th.append(del); } head.append(th); }
+  const thead=el("thead"); thead.append(head); t.append(thead);
+  const tb=el("tbody");
+  const adm=el("tr"); adm.append(el("td",{},"Administrator (korisnici i dozvole)"));
+  for(const r of S.roles){ const td=el("td"); const c=el("input",{type:"checkbox",checked:!!r.perms.admin,disabled:r.name==="ceo","data-admin":r.name}); td.append(c); adm.append(td); }
+  tb.append(adm);
+  for(const [col,label] of COLS){
+    const tr=el("tr"); tr.append(el("td",{},label));
+    for(const r of S.roles){
+      const td=el("td",{class:"perm"}); const s=el("select",{"data-role":r.name,"data-col":col});
+      const cur=(r.perms.collections||{})[col]; const val = cur===undefined ? (col==="*"?"":"inherit") : cur;
+      const opts = col==="*" ? [["rw","izmena"],["r","pregled"],["","nema"]] : [["inherit","kao „Sve ostalo“"],["rw","izmena"],["r","pregled"],["","nema"]];
+      for(const [v,l] of opts){ const o=el("option",{value:v},l); if(v===val) o.selected=true; s.append(o); }
+      td.append(s); tr.append(td);
+    }
+    tb.append(tr);
+  }
+  t.append(tb);
+}
+function collectRole(name){
+  const r=S.roles.find(x=>x.name===name);
+  const perms={admin:!!document.querySelector(`[data-admin="${name}"]`)?.checked, collections:{}};
+  for(const s of document.querySelectorAll(`select[data-role="${name}"]`)){ if(s.value!=="inherit") perms.collections[s.dataset.col]=s.value; }
+  const label=document.querySelector(`[data-label="${name}"]`)?.value || r.label;
+  return {label, perms};
+}
+document.getElementById("saveRoles").onclick=async()=>{
+  try{ for(const r of S.roles){ await api("PUT","/api/admin/roles/"+r.name, collectRole(r.name)); } toast("Dozvole sačuvane. Važe od sledećeg osvežavanja stranice."); await load(); }
+  catch(e){ toast(e.message,true); }
+};
+document.getElementById("addRole").onclick=async()=>{
+  const n=document.getElementById("newRole").value.trim(); if(!n) return;
+  const name=n.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9_\-]+/g,"-").slice(0,30);
+  try{ await api("PUT","/api/admin/roles/"+name,{label:n,perms:{admin:false,collections:{"*":"r"}}}); document.getElementById("newRole").value=""; await load(); }
+  catch(e){ toast(e.message,true); }
+};
+document.getElementById("loadAudit").onclick=async()=>{
+  const t=document.getElementById("audit"); t.textContent="";
+  try{
+    const r=await api("GET","/api/admin/audit?limit=200");
+    const h=el("tr"); for(const x of ["Vreme","Ko","Radnja","Šta"]) h.append(el("th",{},x)); t.append(h);
+    for(const a of r.audit){ const tr=el("tr"); for(const x of [fmt(a.at),a.who,a.op,a.path]) tr.append(el("td",{},x)); t.append(tr); }
+  }catch(e){ toast(e.message,true); }
+};
+load().catch(e=>toast(e.message,true));
+})();
+</script>
+</body>
+</html>

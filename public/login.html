@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prijava · Gardex kontrolni centar</title>
+<link rel="icon" href="/favicon.svg">
+<style>
+  :root{color-scheme:light}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f4f5f7;font:15px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#111827}
+  main{width:min(380px,92vw);background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:28px 26px;box-shadow:0 10px 30px rgba(17,24,39,.06)}
+  .brand{display:flex;align-items:center;gap:10px;margin-bottom:22px}
+  .logo{width:36px;height:36px;border-radius:9px;background:#111827;color:#fff;display:grid;place-items:center;font-weight:700;letter-spacing:.5px}
+  h1{font-size:18px;margin:0}.sub{color:#6b7280;font-size:13px;margin-top:2px}
+  label{display:block;margin:14px 0 6px;font-size:13px;color:#374151;font-weight:500}
+  input{width:100%;padding:11px 12px;border:1px solid #d1d5db;border-radius:9px;font:inherit}
+  input:focus{outline:2px solid #11182722;border-color:#111827}
+  button{margin-top:20px;width:100%;padding:12px;border:0;border-radius:9px;background:#111827;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.6;cursor:default}
+  .msg{min-height:20px;margin-top:12px;font-size:13px;color:#b91c1c}
+  .ok{color:#047857}
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><div class="logo">G</div><div><h1>Gardex kontrolni centar</h1><div class="sub">RENE GROUP d.o.o.</div></div></div>
+  <form id="f">
+    <label for="e">Email</label>
+    <input id="e" type="email" autocomplete="username" required autofocus>
+    <label for="p">Lozinka</label>
+    <input id="p" type="password" autocomplete="current-password" required>
+    <button id="b" type="submit">Prijavi se</button>
+    <div class="msg" id="m" role="alert"></div>
+  </form>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>

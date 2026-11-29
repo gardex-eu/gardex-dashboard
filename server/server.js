@@ -1,0 +1,243 @@
+// Gardex kontrolni centar – server. Bez spoljnih paketa (samo Node 22).
+"use strict";
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { Store, StoreError } = require("./store");
+const { Auth } = require("./auth");
+const { McpClient } = require("./mcp-client");
+const { createAgentMcp } = require("./agent-mcp");
+
+const PORT = parseInt(process.env.PORT || "8080", 10);
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
+const PUBLIC = path.join(__dirname, "..", "public");
+const AGENT_SECRET = process.env.AGENT_MCP_SECRET || "";
+const SECURE_COOKIE = process.env.COOKIE_SECURE !== "0";
+// Alati koje sme da pozove dugme "Objavi odmah" (ništa drugo iz pregledača)
+const MCP_TOOLS = (process.env.MCP_ALLOWED_TOOLS || "facebook_pages_create_photo_post,instagram_create_media_container,instagram_get_container_status,instagram_publish_media,instagram_get_media").split(",").map(s => s.trim()).filter(Boolean);
+
+const store = new Store(path.join(DATA_DIR, "gardex.db"));
+const auth = new Auth(store);
+const mcp = new McpClient({ url: process.env.AMCP_URL, apiKey: process.env.AMCP_API_KEY,
+  authHeader: process.env.AMCP_AUTH_HEADER || "Authorization", authPrefix: process.env.AMCP_AUTH_PREFIX !== undefined ? (process.env.AMCP_AUTH_PREFIX.trim() ? process.env.AMCP_AUTH_PREFIX.trim() + " " : "") : "Bearer " });
+const agentMcp = createAgentMcp(store);
+
+if (!AGENT_SECRET || AGENT_SECRET.length < 24) console.warn("UPOZORENJE: AGENT_MCP_SECRET nije podešen (min 24 znaka) – MCP za agente je isključen.");
+
+/* ---------- pomoćne ---------- */
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".ico": "image/x-icon", ".json": "application/json" };
+const SEC_HEADERS = { "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", "Strict-Transport-Security": "max-age=31536000" };
+
+function send(res, status, body, headers = {}) {
+  const isBuf = Buffer.isBuffer(body);
+  const data = isBuf || typeof body === "string" ? body : JSON.stringify(body);
+  res.writeHead(status, { ...SEC_HEADERS, "Content-Type": isBuf || typeof body === "string" ? (headers["Content-Type"] || "text/plain; charset=utf-8") : "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
+  res.end(data);
+}
+function fail(res, status, code, message) { send(res, status, { error: code, message }); }
+function cookies(req) {
+  const out = {}; for (const p of String(req.headers.cookie || "").split(";")) { const i = p.indexOf("="); if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); }
+  return out;
+}
+function clientIp(req) { return String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim(); }
+function readBody(req, max = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on("data", c => { size += c.length; if (size > max) { reject(new StoreError("invalid_argument", "Zahtev je prevelik")); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => { const t = Buffer.concat(chunks).toString("utf8"); if (!t) return resolve({}); try { resolve(JSON.parse(t)); } catch (_) { reject(new StoreError("invalid_argument", "Neispravan JSON")); } });
+    req.on("error", reject);
+  });
+}
+function serveFile(res, file, extraHeaders = {}) {
+  fs.readFile(file, (err, buf) => {
+    if (err) return fail(res, 404, "not_found", "Nema fajla");
+    send(res, 200, buf, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-cache", ...extraHeaders });
+  });
+}
+function storeErr(res, e) {
+  const map = { invalid_argument: 400, not_found: 404, conflict: 409, permission_denied: 403 };
+  if (e instanceof StoreError) return fail(res, map[e.code] || 400, e.code, e.message);
+  console.error(e); fail(res, 500, "internal", "Greška na serveru");
+}
+
+/* ---------- uživo: SSE ---------- */
+const listeners = new Set();
+store.on("change", col => { for (const l of listeners) l(col); });
+
+/* ---------- sličice sa Drive-a (keš na disku) ---------- */
+const THUMBS = path.join(DATA_DIR, "thumbs");
+fs.mkdirSync(THUMBS, { recursive: true });
+async function thumb(res, id) {
+  const f = path.join(THUMBS, id + ".jpg");
+  if (fs.existsSync(f)) return serveFile(res, f, { "Cache-Control": "private, max-age=604800" });
+  try {
+    const r = await fetch(`https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w400`, { redirect: "follow" });
+    const ct = r.headers.get("content-type") || "";
+    if (!r.ok || !ct.startsWith("image/")) return fail(res, 404, "not_found", "Nema sličice");
+    const buf = Buffer.from(await r.arrayBuffer());
+    fs.writeFileSync(f, buf);
+    send(res, 200, buf, { "Content-Type": ct, "Cache-Control": "private, max-age=604800" });
+  } catch (_) { fail(res, 502, "unavailable", "Drive nije dostupan"); }
+}
+
+/* ---------- rute ---------- */
+async function route(req, res) {
+  const url = new URL(req.url, "http://x");
+  const p = url.pathname; const m = req.method;
+
+  if (p === "/healthz") return send(res, 200, { ok: true });
+
+  // MCP za agente: /agent-mcp/<tajna>
+  if (p.startsWith("/agent-mcp/")) {
+    const given = p.slice("/agent-mcp/".length);
+    const ok = AGENT_SECRET.length >= 24 && given.length === AGENT_SECRET.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(AGENT_SECRET));
+    if (!ok) return fail(res, 404, "not_found", "Not found");
+    if (m === "GET") return send(res, 405, "", { Allow: "POST" });
+    if (m === "DELETE") return send(res, 200, "");
+    if (m !== "POST") return send(res, 405, "", { Allow: "POST" });
+    let body; try { body = await readBody(req); } catch (e) { return send(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }); }
+    const out = agentMcp(body);
+    if (!out) return send(res, 202, "");
+    return send(res, 200, out);
+  }
+
+  const sid = cookies(req).gsid;
+  const user = auth.session(sid);
+
+  // stranice
+  if (m === "GET" && (p === "/login" || p === "/login.html")) return serveFile(res, path.join(PUBLIC, "login.html"));
+  if (m === "GET" && (p === "/shim.js" || p === "/login.js" || p === "/favicon.svg")) return serveFile(res, path.join(PUBLIC, p.slice(1)));
+  if (m === "GET" && (p === "/" || p === "/index.html")) {
+    if (!user) { res.writeHead(302, { Location: "/login" }); return res.end(); }
+    return serveFile(res, path.join(PUBLIC, "index.html"));
+  }
+  if (m === "GET" && (p === "/admin" || p === "/admin.html")) {
+    if (!user) { res.writeHead(302, { Location: "/login" }); return res.end(); }
+    if (!user.perms.admin) { res.writeHead(302, { Location: "/" }); return res.end(); }
+    return serveFile(res, path.join(PUBLIC, "admin.html"));
+  }
+  if (m === "GET" && p.startsWith("/thumbs/")) {
+    if (!user) return fail(res, 401, "unauthenticated", "Prijavi se");
+    const id = p.slice(8).replace(/\.jpg$/, "");
+    if (!/^[A-Za-z0-9_\-]{10,120}$/.test(id)) return fail(res, 404, "not_found", "Nema");
+    return thumb(res, id);
+  }
+
+  if (!p.startsWith("/api/")) return fail(res, 404, "not_found", "Nema stranice");
+
+  // zaštita od CSRF: izmene samo sa našim zaglavljem
+  if (m !== "GET" && req.headers["x-gardex"] !== "1") return fail(res, 403, "forbidden", "Nedostaje zaglavlje");
+
+  if (p === "/api/login" && m === "POST") {
+    const b = await readBody(req, 10000);
+    const r = auth.login(b.email, b.password, clientIp(req));
+    if (r.error) return fail(res, 401, "unauthenticated", r.error);
+    return send(res, 200, { ok: true }, { "Set-Cookie": `gsid=${r.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${r.maxAge}${SECURE_COOKIE ? "; Secure" : ""}` });
+  }
+  if (p === "/api/logout" && m === "POST") {
+    if (sid) auth.logout(sid);
+    return send(res, 200, { ok: true }, { "Set-Cookie": `gsid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${SECURE_COOKIE ? "; Secure" : ""}` });
+  }
+
+  if (!user) return fail(res, 401, "unauthenticated", "Prijavi se");
+
+  if (p === "/api/me" && m === "GET") return send(res, 200, { ...user, mcp: mcp.configured });
+  if (p === "/api/me/password" && m === "POST") {
+    const b = await readBody(req, 10000);
+    const full = store.db.prepare("SELECT pass FROM users WHERE id=?").get(user.id);
+    if (!require("./auth").checkPassword(b.old, full.pass)) return fail(res, 400, "invalid_argument", "Stara lozinka nije tačna");
+    try { auth.setPassword(user.id, String(b.new || "")); } catch (e) { return fail(res, 400, "invalid_argument", e.message); }
+    return send(res, 200, { ok: true, relogin: true });
+  }
+
+  // podaci
+  let mm;
+  if (m === "GET" && (mm = p.match(/^\/api\/col\/([A-Za-z0-9_\-.]+)$/))) {
+    if (!Auth.can(user.perms, mm[1], "r")) return fail(res, 403, "permission_denied", "Nemaš pristup: " + mm[1]);
+    try { return send(res, 200, store.list(mm[1], { orderBy: url.searchParams.get("orderBy"), dir: url.searchParams.get("dir"), limit: url.searchParams.get("limit") || 1000 })); }
+    catch (e) { return storeErr(res, e); }
+  }
+  if (m === "GET" && (mm = p.match(/^\/api\/doc\/([A-Za-z0-9_\-.]+)\/([A-Za-z0-9_\-.]+)$/))) {
+    if (!Auth.can(user.perms, mm[1], "r")) return fail(res, 403, "permission_denied", "Nemaš pristup: " + mm[1]);
+    try { const d = store.get(mm[1], mm[2]); return send(res, 200, d ? { exists: true, ...d } : { exists: false, id: mm[2] }); }
+    catch (e) { return storeErr(res, e); }
+  }
+  if (m === "POST" && p === "/api/write") {
+    try {
+      const b = await readBody(req);
+      const r = store.write(b.ops, user.email, col => Auth.can(user.perms, col, "w"));
+      return send(res, 200, { ok: true, results: r });
+    } catch (e) { return storeErr(res, e); }
+  }
+  if (m === "GET" && p === "/api/events") {
+    res.writeHead(200, { ...SEC_HEADERS, "Content-Type": "text/event-stream", "Cache-Control": "no-store", "Connection": "keep-alive", "X-Accel-Buffering": "no" });
+    res.write("retry: 3000\n\n");
+    const l = col => { if (Auth.can(user.perms, col, "r")) res.write(`event: change\ndata: ${JSON.stringify({ col })}\n\n`); };
+    listeners.add(l);
+    const hb = setInterval(() => res.write(": ping\n\n"), 25000);
+    const check = setInterval(() => { if (!auth.session(sid)) { res.write("event: logout\ndata: {}\n\n"); res.end(); } }, 60000);
+    req.on("close", () => { listeners.delete(l); clearInterval(hb); clearInterval(check); });
+    return;
+  }
+  if (m === "POST" && p === "/api/mcp/call") {
+    const b = await readBody(req, 100000);
+    if (!MCP_TOOLS.includes(b.tool)) return fail(res, 403, "permission_denied", "Alat nije dozvoljen iz dashboarda: " + b.tool);
+    if (!Auth.can(user.perms, "posts", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo objavljivanja");
+    try {
+      const r = await mcp.callTool(b.tool, b.args || {});
+      if (r && r.isError) {
+        const t = (r.content || []).filter(c => c.type === "text").map(c => c.text).join(" ").slice(0, 400);
+        return fail(res, 502, "tool_error", t || "Alat je vratio grešku");
+      }
+      store.db.prepare("INSERT INTO audit (at,who,op,path) VALUES (?,?,?,?)").run(new Date().toISOString(), user.email, "mcp", b.tool);
+      return send(res, 200, r || {});
+    } catch (e) { return fail(res, 502, "tool_error", e.message); }
+  }
+
+  // administracija (CEO)
+  if (p.startsWith("/api/admin/")) {
+    if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
+    try {
+      if (m === "GET" && p === "/api/admin/users") return send(res, 200, { users: auth.users(), roles: auth.roles() });
+      if (m === "POST" && p === "/api/admin/users") {
+        const b = await readBody(req, 10000);
+        return send(res, 200, { ok: true, password: auth.addUser(b.email, b.name, b.role) });
+      }
+      if (m === "PATCH" && (mm = p.match(/^\/api\/admin\/users\/(\d+)$/))) {
+        const b = await readBody(req, 10000); auth.updateUser(Number(mm[1]), b); return send(res, 200, { ok: true });
+      }
+      if (m === "POST" && (mm = p.match(/^\/api\/admin\/users\/(\d+)\/password$/))) {
+        return send(res, 200, { ok: true, password: auth.setPassword(Number(mm[1])) });
+      }
+      if (m === "PUT" && (mm = p.match(/^\/api\/admin\/roles\/([a-z0-9_\-]+)$/))) {
+        const b = await readBody(req, 50000); auth.saveRole(mm[1], b.label, b.perms || {}); return send(res, 200, { ok: true });
+      }
+      if (m === "DELETE" && (mm = p.match(/^\/api\/admin\/roles\/([a-z0-9_\-]+)$/))) { auth.deleteRole(mm[1]); return send(res, 200, { ok: true }); }
+      if (m === "GET" && p === "/api/admin/collections") return send(res, 200, { collections: store.collections() });
+      if (m === "GET" && p === "/api/admin/audit") {
+        const lim = Math.min(1000, parseInt(url.searchParams.get("limit"), 10) || 200);
+        return send(res, 200, { audit: store.db.prepare("SELECT * FROM audit ORDER BY id DESC LIMIT ?").all(lim) });
+      }
+      if (m === "GET" && p === "/api/admin/export") {
+        const out = { exportedAt: new Date().toISOString(), collections: {} };
+        for (const { col } of store.collections()) out.collections[col] = store.list(col, { limit: 5000 }).docs.map(d => ({ id: d.id, data: d.data }));
+        return send(res, 200, JSON.stringify(out), { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="gardex-export-${new Date().toISOString().slice(0, 10)}.json"` });
+      }
+    } catch (e) { return fail(res, 400, "invalid_argument", e.message); }
+  }
+
+  return fail(res, 404, "not_found", "Nepoznata ruta");
+}
+
+const server = http.createServer((req, res) => {
+  route(req, res).catch(e => { if (!res.headersSent) storeErr(res, e); else res.end(); });
+});
+server.listen(PORT, () => console.log(`Gardex kontrolni centar radi na portu ${PORT}`));
+
+// dnevna rezervna kopija baze (data/backups, čuva 14 dana)
+function backupDaily() { try { console.log("Backup:", store.backup(path.join(DATA_DIR, "backups"))); } catch (e) { console.error("Backup nije uspeo:", e.message); } }
+setTimeout(backupDaily, 60 * 1000);
+setInterval(backupDaily, 24 * 3600 * 1000);
+
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { server.close(); try { store.db.close(); } catch (_) {} process.exit(0); });
