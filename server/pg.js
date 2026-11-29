@@ -350,14 +350,18 @@ function create({ store, auth, Auth, readBody, send, fail }) {
     try {
       const costs = Object.fromEntries(docsOf("costs").map(c => [c.id, c]));
       const sh = store.get("shared", month);
-      const buf = tables.workbook({ trips: docsOf("trips"), jobs: docsOf("jobs"), vehicles: docsOf("vehicles"), fuel: docsOf("fuel"), costs, shared: sh ? sh.data : null, today: ljDate() }, month);
+      const bufs = tables.workbooks({ trips: docsOf("trips"), jobs: docsOf("jobs"), vehicles: docsOf("vehicles"), fuel: docsOf("fuel"), costs, shared: sh ? sh.data : null, today: ljDate() }, month);
       const folder = await ensurePath(["PLANET GLOBAL", "Izveštaji", month]);
-      const name = `PLANET GLOBAL ${month}.xlsx`;
-      const prev = store.get("reports", month);
-      const f = await putFile(folder, name, buf, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", prev && prev.data.fileId);
+      const prev = (store.get("reports", month) || { data: {} }).data;
+      const NAMES = { flota: "Flota", logistika: "Logistika", zarada: "Zarada po kombiju" };
+      const files = {};
+      for (const [k, buf] of Object.entries(bufs)) {
+        const f = await putFile(folder, `PLANET GLOBAL ${month} ${NAMES[k]}.xlsx`, buf, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", prev.files && prev.files[k] && prev.files[k].fileId);
+        files[k] = { fileId: f.id, url: f.url || "" };
+      }
       const at = new Date().toISOString();
-      store.write([{ op: "merge", path: "reports/" + month, data: { month, fileId: f.id, url: f.url || "", folderUrl: "https://drive.google.com/drive/folders/" + folder, at, by: who } }], who);
-      return { url: f.url, at };
+      store.write([{ op: "set", path: "reports/" + month, data: { month, files, url: files.flota.url, folderUrl: "https://drive.google.com/drive/folders/" + folder, at, by: who } }], who);
+      return { files, folderUrl: "https://drive.google.com/drive/folders/" + folder, at };
     } finally { reportBusy = false; }
   }
 

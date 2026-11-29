@@ -175,4 +175,10 @@ function workbook(data, month) {
   return xlsx.build([sheetFlota(d, month), sheetLog(d, month), sheetZarada(d, month)]);
 }
 
-module.exports = { compute, workbook, code, logStatus, monthOf, COSTS };
+// tri posebna fajla (svaka tabela svoj Excel), da se sa svake kartice otvara pravi
+function workbooks(data, month) {
+  const d = compute({ ...data, month });
+  return { flota: xlsx.build([sheetFlota(d, month)]), logistika: xlsx.build([sheetLog(d, month)]), zarada: xlsx.build([sheetZarada(d, month)]) };
+}
+
+module.exports = { compute, workbook, workbooks, code, logStatus, monthOf, COSTS };
