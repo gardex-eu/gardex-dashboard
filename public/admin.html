@@ -65,6 +65,8 @@
     <p class="hint">Gmail i Drive rade preko jednog Google naloga firme, za sve korisnike. Ključevi su samo na serveru.</p>
     <div id="pgst"></div>
     <div class="row" style="margin-top:10px"><button class="pri" id="gconn" type="button">Poveži Google nalog</button><button id="gdis" type="button" class="danger">Odspoji Google</button></div>
+    <div class="row" style="margin-top:10px" id="g2row"><button id="g2conn" type="button">Dodaj još jedan Gmail (samo čitanje)</button><button id="g2dis" type="button" class="danger">Odspoji drugi Gmail</button></div>
+    <p class="hint" style="margin-top:6px">Drugi Gmail (npr. invoiceplanetglobal@gmail.com): dashboard čita i njegove mejlove (nalozi, računi prevoznika, gorivo), ali sa njega ne šalje.</p>
     <details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Rezerva: unesi Google refresh token ručno</summary>
       <p class="hint" style="margin-top:8px">Ako Google ne prihvati adresu za povratak, token se može dobiti u Google OAuth Playground-u (sa istim Client ID i Secret) i nalepiti ovde.</p>
       <div class="row"><input id="grt" type="password" placeholder="refresh token (1//...)" style="min-width:280px"><button id="grtSave" type="button">Sačuvaj token</button></div>
@@ -187,15 +189,20 @@ async function pgStatus(){
   const box=document.getElementById("pgst"); box.textContent="";
   const line=(ok,t)=>{ const d=el("div",{style:"margin:4px 0"}); d.append(el("b",{style:"color:"+(ok?"#047857":"#b91c1c")},ok?"✓ ":"✗ "), document.createTextNode(t)); box.append(d); };
   line(st.google, st.google ? "Google nalog: "+(st.googleEmail||"povezan")+" (Gmail i Drive)" : (st.googleSetup ? "Google nalog nije povezan – klikni „Poveži Google nalog“." : "Google nije podešen na serveru (GOOGLE_CLIENT_ID i GOOGLE_CLIENT_SECRET u .env.pg)."));
+  if(st.google) line(st.google2, st.google2 ? "Drugi Gmail (samo čitanje): "+(st.googleEmail2||"povezan") : "Drugi Gmail nije povezan (nije obavezno).");
   line(st.ai, st.ai ? "Claude (čitanje naloga, CMR, računa za gorivo): uključen, model "+st.aiModel : "Claude nije uključen – upiši ANTHROPIC_API_KEY u .env.pg na serveru.");
   line(st.minimax, st.minimax ? "Minimax (AnythingMCP): povezan" : "Minimax nije povezan (PG_AMCP_URL i PG_AMCP_API_KEY u .env.pg).");
   if(st.googleSetup && st.redirectUri){ const d=el("div",{class:"muted",style:"font-size:12px;margin-top:6px"}); d.append(document.createTextNode("Adresa za povratak (Authorized redirect URI u Google Cloud): "), el("code",{},st.redirectUri)); box.append(d); }
   document.getElementById("gconn").disabled=!st.googleSetup;
   document.getElementById("gdis").hidden=!st.google;
+  document.getElementById("g2row").hidden=!st.google;
+  document.getElementById("g2dis").hidden=!st.google2;
   if(new URLSearchParams(location.search).get("google")==="ok") toast("Google nalog povezan.");
   if(new URLSearchParams(location.search).get("google")==="err") toast("Google povezivanje nije uspelo: "+(new URLSearchParams(location.search).get("m")||""),true);
 }
 document.getElementById("grtSave").onclick=async()=>{ const v=document.getElementById("grt").value.trim(); if(!v) return; try{ const r=await api("POST","/api/pg/google/token",{refresh_token:v}); document.getElementById("grt").value=""; toast("Google povezan: "+(r.email||"")); await pgStatus(); }catch(e){ toast(e.message,true); } };
+document.getElementById("g2conn").onclick=()=>{ location.href="/api/pg/google/connect?slot=2"; };
+document.getElementById("g2dis").onclick=async()=>{ if(!confirm("Odspojiti drugi Gmail?")) return; try{ await api("POST","/api/pg/google/disconnect",{slot:"2"}); await pgStatus(); }catch(e){ toast(e.message,true); } };
 document.getElementById("gconn").onclick=()=>{ location.href="/api/pg/google/connect"; };
 document.getElementById("gdis").onclick=async()=>{ if(!confirm("Odspojiti Google nalog? Gmail i Drive prestaju da rade dok se ponovo ne poveže.")) return; try{ await api("POST","/api/pg/google/disconnect"); await pgStatus(); }catch(e){ toast(e.message,true); } };
 pgStatus();

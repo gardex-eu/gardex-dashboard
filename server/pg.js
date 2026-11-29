@@ -30,6 +30,9 @@ const G_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G_SECRET = process.env.GOOGLE_CLIENT_SECRET || "";
 const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.DASHBOARD_DOMAIN ? "https://" + process.env.DASHBOARD_DOMAIN : "")).replace(/\/$/, "");
 const G_SCOPES = "openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/drive";
+// Drugi Gmail (npr. invoiceplanetglobal@gmail.com): samo čitanje, poruke dobijaju id sa prefiksom "g2~"
+const G_SCOPES_READ = "openid email https://www.googleapis.com/auth/gmail.readonly";
+const SLOTS = ["", "2"];
 const MX_TOOLS = (process.env.PG_MCP_TOOLS || "mx_find_customer,mx_create_customer,mx_create_invoice,mx_issue_invoice_pdf").split(",").map(s => s.trim()).filter(Boolean);
 
 class ToolErr extends Error { constructor(code, message, status = 502) { super(message); this.code = code; this.status = status; } }
@@ -98,9 +101,11 @@ function create({ store, auth, Auth, readBody, send, fail }) {
 
   /* ---------------- Google OAuth ---------------- */
   const states = new Map();
-  let tok = { access: "", exp: 0 };
-  async function token() {
-    const rt = getS("google_refresh");
+  const toks = {};
+  const K = (slot, k) => "google" + slot + "_" + k; // google_refresh, google2_refresh ...
+  async function token(slot = "") {
+    const rt = getS(K(slot, "refresh"));
+    const tok = toks[slot] || { access: "", exp: 0 };
     if (!googleSetup() || !rt) throw new ToolErr("server_not_connected", "Google nalog nije povezan na serveru.", 503);
     if (tok.access && tok.exp > Date.now() + 60000) return tok.access;
     const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -110,24 +115,25 @@ function create({ store, auth, Auth, readBody, send, fail }) {
       if (j.error === "invalid_grant") throw new ToolErr("needs_reauth", "Google traži ponovno povezivanje (Korisnici i dozvole → Poveži Google nalog).", 503);
       throw new ToolErr("upstream_error", "Google token: " + (j.error_description || j.error || r.status));
     }
-    tok = { access: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
-    return tok.access;
+    toks[slot] = { access: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+    return toks[slot].access;
   }
-  async function gfetch(url, opts = {}) {
-    const at = await token();
+  async function gfetch(url, opts = {}, slot = "") {
+    const at = await token(slot);
     const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), authorization: "Bearer " + at } });
     const ct = r.headers.get("content-type") || "";
     const body = ct.includes("json") ? await r.json().catch(() => ({})) : await r.text();
-    if (r.status === 401) { tok = { access: "", exp: 0 }; throw new ToolErr("needs_reauth", "Google je odbio pristup – poveži nalog ponovo."); }
+    if (r.status === 401) { toks[slot] = null; throw new ToolErr("needs_reauth", "Google je odbio pristup – poveži nalog ponovo."); }
     if (!r.ok) throw new ToolErr("tool_error", (body && body.error && body.error.message) || ("Google HTTP " + r.status));
     return body;
   }
-  async function saveGoogle(refresh, access) {
+  async function saveGoogle(refresh, access, slot = "") {
     let email = "";
     try { const r = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: "Bearer " + access } }); email = (await r.json()).email || ""; } catch (_) {}
-    const prev = getS("google_email");
-    setS("google_refresh", refresh); setS("google_email", email);
-    tok = { access: "", exp: 0 };
+    const prev = getS(K(slot, "email"));
+    setS(K(slot, "refresh"), refresh); setS(K(slot, "email"), email);
+    toks[slot] = null;
+    if (slot) return email;
     // Novi ili drugi Google nalog: zaboravi zapamćene foldere (bili su na Drive-u sa claude.ai).
     // Dashboard ih sam ponovo pronađe po imenu ili napravi na ovom Drive-u.
     if (!prev || prev !== email) {
@@ -146,7 +152,7 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         body: new URLSearchParams({ code, client_id: G_ID, client_secret: G_SECRET, redirect_uri: PUBLIC_URL + "/oauth/google", grant_type: "authorization_code" }) });
       const j = await r.json();
       if (!j.refresh_token) return go("google=err&m=" + encodeURIComponent(j.error_description || j.error || "Google nije dao refresh token"));
-      await saveGoogle(j.refresh_token, j.access_token);
+      await saveGoogle(j.refresh_token, j.access_token, s.slot || "");
       db.prepare("INSERT INTO audit (at,who,op,path) VALUES (?,?,?,?)").run(new Date().toISOString(), s.who, "google", "povezan");
       return go("google=ok");
     } catch (e) { return go("google=err&m=" + encodeURIComponent(e.message)); }
@@ -159,18 +165,35 @@ function create({ store, auth, Auth, readBody, send, fail }) {
   const localTime = ms => new Date(+ms).toLocaleString("sv-SE", { timeZone: "Europe/Ljubljana" }).slice(0, 16);
   async function pool(items, n, fn) { const out = new Array(items.length); let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } })); return out; }
 
+  // id poruke iz drugog Gmail-a: "g2~<id>"
+  const pre = slot => slot ? "g" + slot + "~" : "";
+  function splitId(id) { const m = String(id || "").match(/^g(\d)~(.+)$/); return m && SLOTS.includes(m[1]) ? { slot: m[1], id: m[2] } : { slot: "", id: String(id || "") }; }
+  const slotOn = slot => !!getS(K(slot, "refresh"));
+  async function searchSlot(slot, a, max) {
+    const q = new URLSearchParams({ q: String(a.query || ""), maxResults: String(max) });
+    const list = await gfetch(`${GM}/threads?${q}`, {}, slot);
+    return pool(list.threads || [], 8, async t => {
+      const th = await gfetch(`${GM}/threads/${t.id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`, {}, slot);
+      const msgs = th.messages || [];
+      return { id: pre(slot) + t.id, account: getS(K(slot, "email")), last: +((msgs[msgs.length - 1] || {}).internalDate || 0),
+        messages: msgs.map(m => ({ id: pre(slot) + m.id, threadId: pre(slot) + t.id, subject: hdr(m.payload, "Subject"), sender: hdr(m.payload, "From"), snippet: m.snippet || "", date: localTime(m.internalDate) })) };
+    });
+  }
   const gmail = {
     async search_threads(a) {
-      const q = new URLSearchParams({ q: String(a.query || ""), maxResults: String(Math.min(50, parseInt(a.pageSize, 10) || 20)) });
-      const list = await gfetch(`${GM}/threads?${q}`);
-      const threads = await pool(list.threads || [], 8, async t => {
-        const th = await gfetch(`${GM}/threads/${t.id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`);
-        return { id: t.id, messages: (th.messages || []).map(m => ({ id: m.id, threadId: t.id, subject: hdr(m.payload, "Subject"), sender: hdr(m.payload, "From"), snippet: m.snippet || "", date: localTime(m.internalDate) })) };
-      });
-      return { payload: { threads } };
+      const max = Math.min(50, parseInt(a.pageSize, 10) || 20);
+      let threads = await searchSlot("", a, max);
+      for (const slot of SLOTS.slice(1)) {
+        if (!slotOn(slot)) continue;
+        try { threads = threads.concat(await searchSlot(slot, a, max)); }
+        catch (e) { console.error("Gmail " + getS(K(slot, "email")) + ":", e.message); }
+      }
+      threads.sort((x, y) => y.last - x.last);
+      return { payload: { threads: threads.slice(0, max).map(({ last, ...t }) => t) } };
     },
     async get_message(a) {
-      const m = await gfetch(`${GM}/messages/${encodeURIComponent(a.messageId)}?format=full`);
+      const { slot, id } = splitId(a.messageId);
+      const m = await gfetch(`${GM}/messages/${encodeURIComponent(id)}?format=full`, {}, slot);
       let plain = "", html = ""; const attachments = [];
       (function walk(p) {
         if (!p) return;
@@ -180,10 +203,11 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         for (const c of p.parts || []) walk(c);
       })(m.payload);
       if (!plain && html) plain = html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, "").replace(/<br\s*\/?>|<\/p>|<\/div>|<\/tr>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
-      return { payload: { id: m.id, threadId: m.threadId, subject: hdr(m.payload, "Subject"), sender: hdr(m.payload, "From"), to: hdr(m.payload, "To"), date: localTime(m.internalDate), snippet: m.snippet || "", plaintextBody: plain.slice(0, 200000), attachments } };
+      return { payload: { id: pre(slot) + m.id, threadId: pre(slot) + m.threadId, account: getS(K(slot, "email")), subject: hdr(m.payload, "Subject"), sender: hdr(m.payload, "From"), to: hdr(m.payload, "To"), date: localTime(m.internalDate), snippet: m.snippet || "", plaintextBody: plain.slice(0, 200000), attachments } };
     },
     async download_gmail_attachment(a) {
-      const r = await gfetch(`${GM}/messages/${encodeURIComponent(a.messageId)}/attachments/${encodeURIComponent(a.attachmentId)}`);
+      const { slot, id } = splitId(a.messageId);
+      const r = await gfetch(`${GM}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(a.attachmentId)}`, {}, slot);
       const blob = Buffer.from(b64url(r.data), "base64").toString("base64");
       return { content: [{ type: "resource", resource: { uri: "gmail://attachment/" + a.attachmentId, mimeType: a.mimeType || "application/octet-stream", blob } }] };
     },
@@ -277,7 +301,7 @@ function create({ store, auth, Auth, readBody, send, fail }) {
       if (m === "GET" && p === "/api/pg/status") {
         const base = status(user);
         if (!user.perms.admin) return send(res, 200, base);
-        return send(res, 200, { ...base, googleSetup: googleSetup(), googleEmail: getS("google_email"), aiModel: AI_KEY ? ((await pickModels()).main || "nepoznat – proveri ključ") : "", redirectUri: PUBLIC_URL + "/oauth/google" });
+        return send(res, 200, { ...base, googleSetup: googleSetup(), googleEmail: getS("google_email"), google2: googleSetup() && slotOn("2"), googleEmail2: getS("google2_email"), aiModel: AI_KEY ? ((await pickModels()).main || "nepoznat – proveri ključ") : "", redirectUri: PUBLIC_URL + "/oauth/google" });
       }
       if (user.perms.driver) return fail(res, 403, "permission_denied", "Vozač nema pristup");
       if (p.startsWith("/api/pg/google/")) {
@@ -287,11 +311,16 @@ function create({ store, auth, Auth, readBody, send, fail }) {
           if (!PUBLIC_URL) return fail(res, 503, "not_configured", "PUBLIC_URL nije podešen u .env.pg");
           const st = crypto.randomBytes(24).toString("hex");
           for (const [k, v] of states) if (v.exp < Date.now()) states.delete(k);
-          states.set(st, { who: user.email, exp: Date.now() + 10 * 60000 });
-          const q = new URLSearchParams({ client_id: G_ID, redirect_uri: PUBLIC_URL + "/oauth/google", response_type: "code", scope: G_SCOPES, access_type: "offline", prompt: "consent", include_granted_scopes: "true", state: st });
+          const slot = url.searchParams.get("slot") === "2" ? "2" : "";
+          if (slot && !googleOn()) return fail(res, 400, "invalid_argument", "Prvo poveži glavni Google nalog");
+          states.set(st, { who: user.email, slot, exp: Date.now() + 10 * 60000 });
+          const q = new URLSearchParams({ client_id: G_ID, redirect_uri: PUBLIC_URL + "/oauth/google", response_type: "code", scope: slot ? G_SCOPES_READ : G_SCOPES, access_type: "offline", prompt: "consent", include_granted_scopes: "true", state: st });
           res.writeHead(302, { Location: "https://accounts.google.com/o/oauth2/v2/auth?" + q }); return res.end();
         }
-        if (m === "POST" && p === "/api/pg/google/disconnect") { setS("google_refresh", ""); tok = { access: "", exp: 0 }; return send(res, 200, { ok: true }); }
+        if (m === "POST" && p === "/api/pg/google/disconnect") {
+          const b = await readBody(req, 1000); const slot = b.slot === "2" ? "2" : "";
+          setS(K(slot, "refresh"), ""); setS(K(slot, "email"), ""); toks[slot] = null; return send(res, 200, { ok: true });
+        }
         if (m === "POST" && p === "/api/pg/google/token") { // rezerva: refresh token iz OAuth Playground-a
           const b = await readBody(req, 10000);
           const rt = String(b.refresh_token || "").trim();
