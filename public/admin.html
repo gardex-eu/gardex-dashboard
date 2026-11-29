@@ -60,6 +60,17 @@
     </div>
   </section>
 
+  <section id="pgconn" hidden>
+    <h2>Povezivanje (Gmail, Google Drive, Claude, Minimax)</h2>
+    <p class="hint">Gmail i Drive rade preko jednog Google naloga firme, za sve korisnike. Ključevi su samo na serveru.</p>
+    <div id="pgst"></div>
+    <div class="row" style="margin-top:10px"><button class="pri" id="gconn" type="button">Poveži Google nalog</button><button id="gdis" type="button" class="danger">Odspoji Google</button></div>
+    <details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Rezerva: unesi Google refresh token ručno</summary>
+      <p class="hint" style="margin-top:8px">Ako Google ne prihvati adresu za povratak, token se može dobiti u Google OAuth Playground-u (sa istim Client ID i Secret) i nalepiti ovde.</p>
+      <div class="row"><input id="grt" type="password" placeholder="refresh token (1//...)" style="min-width:280px"><button id="grtSave" type="button">Sačuvaj token</button></div>
+    </details>
+  </section>
+
   <section>
     <h2>Istorija izmena</h2>
     <p class="hint">Ko je šta menjao (poslednjih 200). Agenti se vode kao „agent“.</p>
@@ -80,7 +91,7 @@ async function api(method, url, body){
 }
 function toast(t, bad){ const d=document.createElement("div"); d.className="toast"+(bad?" err":""); d.textContent=t; document.body.append(d); setTimeout(()=>d.remove(),3500); }
 function el(tag, attrs, text){ const e=document.createElement(tag); for(const [k,v] of Object.entries(attrs||{})){ if(v!==false && v!==undefined) e.setAttribute(k, v===true?"":v); } if(text!==undefined) e.textContent=text; return e; }
-const COLS = [
+const COLS = window.GX_COLS || [
   ["*","Sve ostalo"],["products","Lager (proizvodi)"],["moves","Lager (kretanja)"],["orders","Prodaja (porudžbine)"],
   ["leads","Leadovi"],["msgs","Inbox poruke"],["calls","Pozivi"],["docs","Računi i dobavnice (Gardex)"],["mxracuni","Svi računi firme (Minimax)"],
   ["posts","Objave (FB/IG)"],["kampanje","Kampanje"],["ads","Reklame – podaci"],["listings","Oglasi"],["todos","To-do"],["recs","Preporuke"],
@@ -90,7 +101,7 @@ let S = {users:[], roles:[]};
 
 async function load(){
   S = await api("GET","/api/admin/users");
-  try{ const c = await api("GET","/api/admin/collections"); for(const {col} of c.collections){ if(!COLS.find(x=>x[0]===col)) COLS.push([col,col]); } }catch(_){}
+  try{ const c = await api("GET","/api/admin/collections"); for(const {col} of c.collections){ if(!/^cmrq\./.test(col) && !COLS.find(x=>x[0]===col)) COLS.push([col,col]); } }catch(_){}
   renderUsers(); renderRoles();
 }
 function roleSelect(val){ const s=el("select"); for(const r of S.roles){ const o=el("option",{value:r.name},r.label); if(r.name===val) o.selected=true; s.append(o); } return s; }
@@ -112,7 +123,7 @@ function renderUsers(){
     const tds=[name, document.createTextNode(u.email), rs, act, document.createTextNode(fmt(u.last_login)), reset].map(x=>{ const td=el("td"); td.append(x); return td; });
     tr.append(...tds); tb.append(tr);
   }
-  const ar=document.getElementById("a-role"); ar.textContent=""; for(const r of S.roles){ const o=el("option",{value:r.name},r.label); if(r.name==="manager") o.selected=true; ar.append(o); }
+  const ar=document.getElementById("a-role"); ar.textContent=""; for(const r of S.roles){ const o=el("option",{value:r.name},r.label); if(r.name==="manager"||r.name==="dispecer") o.selected=true; ar.append(o); }
 }
 async function patch(id, data){ try{ await api("PATCH","/api/admin/users/"+id,data); toast("Sačuvano"); }catch(e){ toast(e.message,true); } await load(); }
 document.getElementById("add").onsubmit=async ev=>{
@@ -128,11 +139,12 @@ function renderRoles(){
   const thead=el("thead"); thead.append(head); t.append(thead);
   const tb=el("tbody");
   const adm=el("tr"); adm.append(el("td",{},"Administrator (korisnici i dozvole)"));
-  for(const r of S.roles){ const td=el("td"); const c=el("input",{type:"checkbox",checked:!!r.perms.admin,disabled:r.name==="ceo","data-admin":r.name}); td.append(c); adm.append(td); }
+  for(const r of S.roles){ const td=el("td"); const c=el("input",{type:"checkbox",checked:!!r.perms.admin,disabled:r.name==="ceo"||!!r.perms.driver,"data-admin":r.name}); td.append(c); adm.append(td); }
   tb.append(adm);
   for(const [col,label] of COLS){
     const tr=el("tr"); tr.append(el("td",{},label));
     for(const r of S.roles){
+      if(r.perms.driver){ tr.append(el("td",{class:"muted",style:"font-size:12px"},col==="*"?"fiksno: samo svoje ture, CMR i sipanje":"")); continue; }
       const td=el("td",{class:"perm"}); const s=el("select",{"data-role":r.name,"data-col":col});
       const cur=(r.perms.collections||{})[col]; const val = cur===undefined ? (col==="*"?"":"inherit") : cur;
       const opts = col==="*" ? [["rw","izmena"],["r","pregled"],["","nema"]] : [["inherit","kao „Sve ostalo“"],["rw","izmena"],["r","pregled"],["","nema"]];
@@ -145,6 +157,7 @@ function renderRoles(){
 }
 function collectRole(name){
   const r=S.roles.find(x=>x.name===name);
+  if(r.perms.driver) return {label:document.querySelector(`[data-label="${name}"]`)?.value || r.label, perms:r.perms};
   const perms={admin:!!document.querySelector(`[data-admin="${name}"]`)?.checked, collections:{}};
   for(const s of document.querySelectorAll(`select[data-role="${name}"]`)){ if(s.value!=="inherit") perms.collections[s.dataset.col]=s.value; }
   const label=document.querySelector(`[data-label="${name}"]`)?.value || r.label;
@@ -168,6 +181,24 @@ document.getElementById("loadAudit").onclick=async()=>{
     for(const a of r.audit){ const tr=el("tr"); for(const x of [fmt(a.at),a.who,a.op,a.path]) tr.append(el("td",{},x)); t.append(tr); }
   }catch(e){ toast(e.message,true); }
 };
+async function pgStatus(){
+  let st; try{ st=await api("GET","/api/pg/status"); }catch(_){ return; }
+  document.getElementById("pgconn").hidden=false;
+  const box=document.getElementById("pgst"); box.textContent="";
+  const line=(ok,t)=>{ const d=el("div",{style:"margin:4px 0"}); d.append(el("b",{style:"color:"+(ok?"#047857":"#b91c1c")},ok?"✓ ":"✗ "), document.createTextNode(t)); box.append(d); };
+  line(st.google, st.google ? "Google nalog: "+(st.googleEmail||"povezan")+" (Gmail i Drive)" : (st.googleSetup ? "Google nalog nije povezan – klikni „Poveži Google nalog“." : "Google nije podešen na serveru (GOOGLE_CLIENT_ID i GOOGLE_CLIENT_SECRET u .env.pg)."));
+  line(st.ai, st.ai ? "Claude (čitanje naloga, CMR, računa za gorivo): uključen, model "+st.aiModel : "Claude nije uključen – upiši ANTHROPIC_API_KEY u .env.pg na serveru.");
+  line(st.minimax, st.minimax ? "Minimax (AnythingMCP): povezan" : "Minimax nije povezan (PG_AMCP_URL i PG_AMCP_API_KEY u .env.pg).");
+  if(st.googleSetup && st.redirectUri){ const d=el("div",{class:"muted",style:"font-size:12px;margin-top:6px"}); d.append(document.createTextNode("Adresa za povratak (Authorized redirect URI u Google Cloud): "), el("code",{},st.redirectUri)); box.append(d); }
+  document.getElementById("gconn").disabled=!st.googleSetup;
+  document.getElementById("gdis").hidden=!st.google;
+  if(new URLSearchParams(location.search).get("google")==="ok") toast("Google nalog povezan.");
+  if(new URLSearchParams(location.search).get("google")==="err") toast("Google povezivanje nije uspelo: "+(new URLSearchParams(location.search).get("m")||""),true);
+}
+document.getElementById("grtSave").onclick=async()=>{ const v=document.getElementById("grt").value.trim(); if(!v) return; try{ const r=await api("POST","/api/pg/google/token",{refresh_token:v}); document.getElementById("grt").value=""; toast("Google povezan: "+(r.email||"")); await pgStatus(); }catch(e){ toast(e.message,true); } };
+document.getElementById("gconn").onclick=()=>{ location.href="/api/pg/google/connect"; };
+document.getElementById("gdis").onclick=async()=>{ if(!confirm("Odspojiti Google nalog? Gmail i Drive prestaju da rade dok se ponovo ne poveže.")) return; try{ await api("POST","/api/pg/google/disconnect"); await pgStatus(); }catch(e){ toast(e.message,true); } };
+pgStatus();
 load().catch(e=>toast(e.message,true));
 })();
 </script>

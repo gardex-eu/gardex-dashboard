@@ -1,0 +1,323 @@
+// PLANET GLOBAL: ono što je na claude.ai radio sam Claude (window.claude), ovde radi server.
+//  - AI (čitanje naloga, CMR, računa za gorivo, procena km): Anthropic API, ključ ANTHROPIC_API_KEY
+//  - Gmail i Google Drive: jedan Google nalog firme (OAuth), isti odgovori kao claude.ai konektori
+//  - Minimax (AnythingMCP): alati mx_* preko MCP-a
+// Ključevi i tokeni su samo na serveru, nikad u pregledaču.
+"use strict";
+const crypto = require("node:crypto");
+const { McpClient } = require("./mcp-client");
+
+const AI_KEY = process.env.ANTHROPIC_API_KEY || "";
+const AI_MODEL = process.env.AI_MODEL || "claude-sonnet-4-5";
+const AI_MODEL_QUICK = process.env.AI_MODEL_QUICK || "claude-haiku-4-5";
+const AI_DAILY = parseInt(process.env.AI_DAILY_LIMIT || "300", 10);
+const G_ID = process.env.GOOGLE_CLIENT_ID || "";
+const G_SECRET = process.env.GOOGLE_CLIENT_SECRET || "";
+const PUBLIC_URL = (process.env.PUBLIC_URL || (process.env.DASHBOARD_DOMAIN ? "https://" + process.env.DASHBOARD_DOMAIN : "")).replace(/\/$/, "");
+const G_SCOPES = "openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/drive";
+const MX_TOOLS = (process.env.PG_MCP_TOOLS || "mx_find_customer,mx_create_customer,mx_create_invoice,mx_issue_invoice_pdf").split(",").map(s => s.trim()).filter(Boolean);
+
+class ToolErr extends Error { constructor(code, message, status = 502) { super(message); this.code = code; this.status = status; } }
+
+function create({ store, auth, Auth, readBody, send, fail }) {
+  const db = store.db;
+  db.exec("CREATE TABLE IF NOT EXISTS secrets (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+  const getS = k => { const r = db.prepare("SELECT v FROM secrets WHERE k=?").get(k); return r ? r.v : ""; };
+  const setS = (k, v) => v ? db.prepare("INSERT INTO secrets (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(k, v) : db.prepare("DELETE FROM secrets WHERE k=?").run(k);
+
+  const mx = new McpClient({ url: process.env.PG_AMCP_URL, apiKey: process.env.PG_AMCP_API_KEY,
+    authHeader: process.env.PG_AMCP_AUTH_HEADER || "X-API-Key", authPrefix: process.env.PG_AMCP_AUTH_PREFIX ? process.env.PG_AMCP_AUTH_PREFIX.trim() + " " : "" });
+
+  const googleSetup = () => !!(G_ID && G_SECRET);
+  const googleOn = () => googleSetup() && !!getS("google_refresh");
+  const can = (user, mode) => !user.perms.driver && Auth.can(user.perms, "trips", mode);
+
+  function status(user) {
+    if (user.perms.driver) return { ai: false, mcp: false };
+    return { ai: !!AI_KEY, mcp: googleOn() || mx.configured, google: googleOn(), minimax: mx.configured };
+  }
+
+  /* ---------------- AI ---------------- */
+  const usage = new Map(); // userId -> {day, n}
+  async function ai(user, b) {
+    if (!AI_KEY) throw new ToolErr("not_configured", "Claude nije uključen na serveru (ANTHROPIC_API_KEY).", 503);
+    const day = new Date().toISOString().slice(0, 10);
+    const u = usage.get(user.id) || { day, n: 0 }; if (u.day !== day) { u.day = day; u.n = 0; }
+    if (u.n >= AI_DAILY) throw new ToolErr("rate_limited", `Dnevni limit od ${AI_DAILY} čitanja je potrošen.`, 429);
+    u.n++; usage.set(user.id, u);
+    const prompt = String(b.prompt || "");
+    if (!prompt.trim()) throw new ToolErr("invalid_argument", "Prazan zahtev", 400);
+    const content = [];
+    for (const im of (Array.isArray(b.images) ? b.images : []).slice(0, 8)) {
+      const type = String(im.type || "image/jpeg").toLowerCase();
+      if (!/^image\/(jpeg|png|webp|gif)$/.test(type) || typeof im.data !== "string") throw new ToolErr("image_rejected", "Format slike nije podržan", 400);
+      content.push({ type: "image", source: { type: "base64", media_type: type, data: im.data } });
+    }
+    content.push({ type: "text", text: prompt + (b.json ? "\n\nReply with only the JSON, no other text and no code fences." : "") });
+    const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 180000);
+    let r, j;
+    try {
+      r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: ctrl.signal,
+        headers: { "x-api-key": AI_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({ model: b.tier === "quick" ? AI_MODEL_QUICK : AI_MODEL, max_tokens: 4096, messages: [{ role: "user", content }] }) });
+      j = await r.json().catch(() => ({}));
+    } catch (e) { throw new ToolErr("upstream_error", "Claude nije odgovorio (" + (e.name === "AbortError" ? "isteklo vreme" : e.message) + ")"); }
+    finally { clearTimeout(t); }
+    if (!r.ok) {
+      const msg = (j.error && j.error.message) || ("HTTP " + r.status);
+      if (r.status === 401 || r.status === 403) throw new ToolErr("not_configured", "Anthropic API ključ nije ispravan.", 503);
+      if (r.status === 429 || r.status === 529) throw new ToolErr("rate_limited", "Claude je zauzet, pokušaj za minut.", 429);
+      if (r.status === 400 && /image/i.test(msg)) throw new ToolErr("image_rejected", msg, 400);
+      throw new ToolErr("upstream_error", msg);
+    }
+    const text = (j.content || []).filter(c => c.type === "text").map(c => c.text).join("").trim();
+    if (!b.json) return { text };
+    let s = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    const i = s.search(/[{[]/), k = Math.max(s.lastIndexOf("}"), s.lastIndexOf("]"));
+    if (i >= 0 && k > i) s = s.slice(i, k + 1);
+    try { return { json: JSON.parse(s) }; } catch (_) { throw new ToolErr("invalid_json", "Odgovor nije JSON", 502); }
+  }
+
+  /* ---------------- Google OAuth ---------------- */
+  const states = new Map();
+  let tok = { access: "", exp: 0 };
+  async function token() {
+    const rt = getS("google_refresh");
+    if (!googleSetup() || !rt) throw new ToolErr("server_not_connected", "Google nalog nije povezan na serveru.", 503);
+    if (tok.access && tok.exp > Date.now() + 60000) return tok.access;
+    const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: G_ID, client_secret: G_SECRET, refresh_token: rt, grant_type: "refresh_token" }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.access_token) {
+      if (j.error === "invalid_grant") throw new ToolErr("needs_reauth", "Google traži ponovno povezivanje (Korisnici i dozvole → Poveži Google nalog).", 503);
+      throw new ToolErr("upstream_error", "Google token: " + (j.error_description || j.error || r.status));
+    }
+    tok = { access: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+    return tok.access;
+  }
+  async function gfetch(url, opts = {}) {
+    const at = await token();
+    const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), authorization: "Bearer " + at } });
+    const ct = r.headers.get("content-type") || "";
+    const body = ct.includes("json") ? await r.json().catch(() => ({})) : await r.text();
+    if (r.status === 401) { tok = { access: "", exp: 0 }; throw new ToolErr("needs_reauth", "Google je odbio pristup – poveži nalog ponovo."); }
+    if (!r.ok) throw new ToolErr("tool_error", (body && body.error && body.error.message) || ("Google HTTP " + r.status));
+    return body;
+  }
+  async function saveGoogle(refresh, access) {
+    let email = "";
+    try { const r = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: "Bearer " + access } }); email = (await r.json()).email || ""; } catch (_) {}
+    const prev = getS("google_email");
+    setS("google_refresh", refresh); setS("google_email", email);
+    tok = { access: "", exp: 0 };
+    // drugi Google nalog = drugi Drive: zaboravi zapamćene foldere
+    if (prev && email && prev !== email) {
+      try { if (store.get("meta", "counters")) store.write([{ op: "update", path: "meta/counters", data: { driveFolders: {} } }], "google"); } catch (_) {}
+    }
+    return email;
+  }
+  async function oauthCallback(req, res, url) {
+    const go = q => { res.writeHead(302, { Location: "/admin?" + q }); res.end(); };
+    const st = url.searchParams.get("state"), code = url.searchParams.get("code");
+    const s = st && states.get(st); states.delete(st);
+    if (!s || s.exp < Date.now()) return go("google=err&m=" + encodeURIComponent("Link je istekao, pokušaj ponovo."));
+    if (!code) return go("google=err&m=" + encodeURIComponent(url.searchParams.get("error") || "odbijeno"));
+    try {
+      const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ code, client_id: G_ID, client_secret: G_SECRET, redirect_uri: PUBLIC_URL + "/oauth/google", grant_type: "authorization_code" }) });
+      const j = await r.json();
+      if (!j.refresh_token) return go("google=err&m=" + encodeURIComponent(j.error_description || j.error || "Google nije dao refresh token"));
+      await saveGoogle(j.refresh_token, j.access_token);
+      db.prepare("INSERT INTO audit (at,who,op,path) VALUES (?,?,?,?)").run(new Date().toISOString(), s.who, "google", "povezan");
+      return go("google=ok");
+    } catch (e) { return go("google=err&m=" + encodeURIComponent(e.message)); }
+  }
+
+  /* ---------------- Gmail (isti oblik odgovora kao claude.ai Gmail konektor) ---------------- */
+  const GM = "https://gmail.googleapis.com/gmail/v1/users/me";
+  const b64url = s => String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+  const hdr = (p, n) => ((p && p.headers) || []).find(h => h.name.toLowerCase() === n.toLowerCase())?.value || "";
+  const localTime = ms => new Date(+ms).toLocaleString("sv-SE", { timeZone: "Europe/Ljubljana" }).slice(0, 16);
+  async function pool(items, n, fn) { const out = new Array(items.length); let i = 0; await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } })); return out; }
+
+  const gmail = {
+    async search_threads(a) {
+      const q = new URLSearchParams({ q: String(a.query || ""), maxResults: String(Math.min(50, parseInt(a.pageSize, 10) || 20)) });
+      const list = await gfetch(`${GM}/threads?${q}`);
+      const threads = await pool(list.threads || [], 8, async t => {
+        const th = await gfetch(`${GM}/threads/${t.id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date`);
+        return { id: t.id, messages: (th.messages || []).map(m => ({ id: m.id, threadId: t.id, subject: hdr(m.payload, "Subject"), sender: hdr(m.payload, "From"), snippet: m.snippet || "", date: localTime(m.internalDate) })) };
+      });
+      return { payload: { threads } };
+    },
+    async get_message(a) {
+      const m = await gfetch(`${GM}/messages/${encodeURIComponent(a.messageId)}?format=full`);
+      let plain = "", html = ""; const attachments = [];
+      (function walk(p) {
+        if (!p) return;
+        if (p.filename && p.body && p.body.attachmentId) attachments.push({ attachmentId: p.body.attachmentId, filename: p.filename, mimeType: p.mimeType, size: p.body.size });
+        else if (p.mimeType === "text/plain" && p.body && p.body.data) plain += Buffer.from(b64url(p.body.data), "base64").toString("utf8");
+        else if (p.mimeType === "text/html" && p.body && p.body.data) html += Buffer.from(b64url(p.body.data), "base64").toString("utf8");
+        for (const c of p.parts || []) walk(c);
+      })(m.payload);
+      if (!plain && html) plain = html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, "").replace(/<br\s*\/?>|<\/p>|<\/div>|<\/tr>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
+      return { payload: { id: m.id, threadId: m.threadId, subject: hdr(m.payload, "Subject"), sender: hdr(m.payload, "From"), to: hdr(m.payload, "To"), date: localTime(m.internalDate), snippet: m.snippet || "", plaintextBody: plain.slice(0, 200000), attachments } };
+    },
+    async download_gmail_attachment(a) {
+      const r = await gfetch(`${GM}/messages/${encodeURIComponent(a.messageId)}/attachments/${encodeURIComponent(a.attachmentId)}`);
+      const blob = Buffer.from(b64url(r.data), "base64").toString("base64");
+      return { content: [{ type: "resource", resource: { uri: "gmail://attachment/" + a.attachmentId, mimeType: a.mimeType || "application/octet-stream", blob } }] };
+    },
+    async send_message(a) {
+      const list = v => (Array.isArray(v) ? v : String(v || "").split(/[,;]/)).map(x => String(x).trim()).filter(Boolean);
+      const to = list(a.to), cc = list(a.cc);
+      if (!to.length) throw new ToolErr("tool_error", "Nema primaoca", 400);
+      for (const x of [...to, ...cc]) if (!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(x)) throw new ToolErr("tool_error", "Neispravna adresa: " + x, 400);
+      const enc = s => /^[\x20-\x7e]*$/.test(s) ? s : "=?UTF-8?B?" + Buffer.from(s, "utf8").toString("base64") + "?=";
+      const wrap = b => b.toString("base64").replace(/.{76}/g, "$&\r\n");
+      const head = [`To: ${to.join(", ")}`, cc.length ? `Cc: ${cc.join(", ")}` : "", `Subject: ${enc(String(a.subject || "").replace(/[\r\n]+/g, " "))}`, "MIME-Version: 1.0"].filter(Boolean);
+      const textPart = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(Buffer.from(String(a.body || ""), "utf8"))].join("\r\n");
+      let mime;
+      const atts = Array.isArray(a.attachments) ? a.attachments : [];
+      if (!atts.length) mime = [...head, textPart].join("\r\n");
+      else {
+        const bd = "pg" + crypto.randomBytes(12).toString("hex");
+        const parts = [textPart];
+        for (const at of atts) {
+          const name = String(at.filename || "prilog").replace(/[\r\n"]/g, "");
+          const type = String(at.mimeType || "application/octet-stream").replace(/[^\w.+\/-]/g, "");
+          const ascii = /^[\x20-\x7e]*$/.test(name);
+          const disp = ascii ? `attachment; filename="${name}"` : `attachment; filename*=UTF-8''${encodeURIComponent(name)}`;
+          parts.push([`Content-Type: ${type}; name="${enc(name)}"`, `Content-Disposition: ${disp}`, "Content-Transfer-Encoding: base64", "", wrap(Buffer.from(String(at.content || ""), "base64"))].join("\r\n"));
+        }
+        mime = [...head, `Content-Type: multipart/mixed; boundary="${bd}"`, "", ...parts.map(p => `--${bd}\r\n${p}`), `--${bd}--`, ""].join("\r\n");
+      }
+      const r = await gfetch("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media", { method: "POST", headers: { "content-type": "message/rfc822" }, body: mime });
+      return { payload: { id: r.id, threadId: r.threadId } };
+    },
+  };
+
+  /* ---------------- Google Drive (isti oblik kao claude.ai Drive konektor) ---------------- */
+  const DR = "https://www.googleapis.com/drive/v3/files";
+  const drive = {
+    async search_files(a) {
+      const q = String(a.query || "")
+        .replace(/(^|\s|\()parentId(\s*=\s*)('(?:[^'\\]|\\.)*')/g, "$1$3 in parents")
+        .replace(/(^|\s|\()title(\s*(?:=|!=|contains))/g, "$1name$2");
+      const p = new URLSearchParams({ q, pageSize: String(Math.min(100, parseInt(a.pageSize, 10) || 20)), fields: "files(id,name,mimeType,webViewLink)", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+      const r = await gfetch(`${DR}?${p}`);
+      return { payload: { files: (r.files || []).map(f => ({ id: f.id, title: f.name, mimeType: f.mimeType, viewUrl: f.webViewLink })) } };
+    },
+    async create_file(a) {
+      const meta = { name: String(a.title || "fajl"), parents: [String(a.parentId || "root")] };
+      const type = String(a.contentMimeType || "application/octet-stream");
+      let r;
+      if (type === "application/vnd.google-apps.folder" || !a.base64Content) {
+        meta.mimeType = type;
+        r = await gfetch(`${DR}?fields=id,name,webViewLink&supportsAllDrives=true`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(meta) });
+      } else {
+        const bd = "pgdrv" + crypto.randomBytes(10).toString("hex");
+        const body = Buffer.concat([
+          Buffer.from(`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: ${type}\r\n\r\n`),
+          Buffer.from(String(a.base64Content), "base64"),
+          Buffer.from(`\r\n--${bd}--\r\n`),
+        ]);
+        r = await gfetch(`https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink&supportsAllDrives=true`, { method: "POST", headers: { "content-type": `multipart/related; boundary=${bd}` }, body });
+      }
+      return { payload: { id: r.id, title: r.name, viewUrl: r.webViewLink } };
+    },
+  };
+
+  /* ---------------- Minimax preko AnythingMCP ---------------- */
+  async function minimax(a, write) {
+    if (!mx.configured) throw new ToolErr("server_not_connected", "Minimax (AnythingMCP) nije podešen na serveru.", 503);
+    const tool = String(a.tool || "");
+    if (!MX_TOOLS.includes(tool)) throw new ToolErr("tool_error", "unknown tool: " + tool);
+    let r;
+    try { r = await mx.callTool(tool, a.arguments || {}); } catch (e) { throw new ToolErr("tool_error", e.message); }
+    const text = (r && r.content || []).filter(c => c.type === "text").map(c => c.text).join("\n");
+    if (r && r.isError) throw new ToolErr("tool_error", text.slice(0, 400) || "Alat je vratio grešku");
+    let payload = r && r.structuredContent; if (!payload) { try { payload = JSON.parse(text); } catch (_) { payload = text; } }
+    return { payload, content: r && r.content };
+  }
+
+  const SERVERS = {
+    "Gmail": { tools: gmail, write: ["send_message"] },
+    "Google Drive": { tools: drive, write: ["create_file"] },
+  };
+  function listTools() {
+    const servers = [];
+    if (googleOn()) for (const [server, d] of Object.entries(SERVERS)) servers.push({ server, tools: Object.keys(d.tools) });
+    if (mx.configured) servers.push({ server: "AnythingMCP", tools: ["anythingmcp_run_read_tool", "anythingmcp_run_write_tool"] });
+    return { fileArgs: false, servers };
+  }
+
+  /* ---------------- rute /api/pg/* ---------------- */
+  async function route(req, res, p, m, user, url) {
+    try {
+      if (m === "GET" && p === "/api/pg/status") {
+        const base = status(user);
+        if (!user.perms.admin) return send(res, 200, base);
+        return send(res, 200, { ...base, googleSetup: googleSetup(), googleEmail: getS("google_email"), aiModel: AI_MODEL, redirectUri: PUBLIC_URL + "/oauth/google" });
+      }
+      if (user.perms.driver) return fail(res, 403, "permission_denied", "Vozač nema pristup");
+      if (p.startsWith("/api/pg/google/")) {
+        if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
+        if (m === "GET" && p === "/api/pg/google/connect") {
+          if (!googleSetup()) return fail(res, 503, "not_configured", "GOOGLE_CLIENT_ID i GOOGLE_CLIENT_SECRET nisu podešeni u .env.pg");
+          if (!PUBLIC_URL) return fail(res, 503, "not_configured", "PUBLIC_URL nije podešen u .env.pg");
+          const st = crypto.randomBytes(24).toString("hex");
+          for (const [k, v] of states) if (v.exp < Date.now()) states.delete(k);
+          states.set(st, { who: user.email, exp: Date.now() + 10 * 60000 });
+          const q = new URLSearchParams({ client_id: G_ID, redirect_uri: PUBLIC_URL + "/oauth/google", response_type: "code", scope: G_SCOPES, access_type: "offline", prompt: "consent", include_granted_scopes: "true", state: st });
+          res.writeHead(302, { Location: "https://accounts.google.com/o/oauth2/v2/auth?" + q }); return res.end();
+        }
+        if (m === "POST" && p === "/api/pg/google/disconnect") { setS("google_refresh", ""); tok = { access: "", exp: 0 }; return send(res, 200, { ok: true }); }
+        if (m === "POST" && p === "/api/pg/google/token") { // rezerva: refresh token iz OAuth Playground-a
+          const b = await readBody(req, 10000);
+          const rt = String(b.refresh_token || "").trim();
+          if (!googleSetup() || rt.length < 20) return fail(res, 400, "invalid_argument", "Nedostaje refresh token ili GOOGLE_CLIENT_ID/SECRET");
+          const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: G_ID, client_secret: G_SECRET, refresh_token: rt, grant_type: "refresh_token" }) });
+          const j = await r.json().catch(() => ({}));
+          if (!j.access_token) return fail(res, 400, "invalid_argument", "Google ne prihvata token: " + (j.error_description || j.error || r.status));
+          return send(res, 200, { ok: true, email: await saveGoogle(rt, j.access_token) });
+        }
+        return fail(res, 404, "not_found", "Nepoznata ruta");
+      }
+      if (m === "POST" && p === "/api/pg/ai") {
+        if (!can(user, "r")) return fail(res, 403, "permission_denied", "Nemaš pristup");
+        const b = await readBody(req, 30 * 1024 * 1024);
+        return send(res, 200, await ai(user, b));
+      }
+      if (m === "GET" && p === "/api/pg/mcp/tools") return send(res, 200, listTools());
+      if (m === "POST" && p === "/api/pg/mcp/call") {
+        const b = await readBody(req, 40 * 1024 * 1024);
+        const server = String(b.server || ""), tool = String(b.tool || ""), args = b.args || {};
+        let out, write;
+        if (server === "AnythingMCP") {
+          write = tool === "anythingmcp_run_write_tool";
+          if (!write && tool !== "anythingmcp_run_read_tool") return fail(res, 404, "tool_error", "unknown tool: " + tool);
+          if (!can(user, write ? "w" : "r")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+          out = await minimax(args, write);
+        } else {
+          const s = SERVERS[server];
+          if (!s || !Object.prototype.hasOwnProperty.call(s.tools, tool)) return fail(res, 404, "tool_error", "unknown tool: " + server + "/" + tool);
+          write = s.write.includes(tool);
+          if (!can(user, write ? "w" : "r")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+          out = await s.tools[tool](args);
+        }
+        if (write) db.prepare("INSERT INTO audit (at,who,op,path) VALUES (?,?,?,?)").run(new Date().toISOString(), user.email, "mcp", server + "/" + (args.tool || tool));
+        return send(res, 200, out);
+      }
+      return fail(res, 404, "not_found", "Nepoznata ruta");
+    } catch (e) {
+      if (e instanceof ToolErr) return fail(res, e.status, e.code, e.message);
+      if (e && e.code === "invalid_argument") return fail(res, 400, "invalid_argument", e.message);
+      console.error(e); return fail(res, 500, "internal", "Greška na serveru");
+    }
+  }
+
+  return { route, status, oauthCallback };
+}
+
+module.exports = { create };

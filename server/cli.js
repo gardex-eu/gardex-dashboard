@@ -1,5 +1,5 @@
 // Komande na serveru:
-//   docker compose exec app node server/cli.js add-user <email> "<Ime>" <ceo|manager|pregled>
+//   docker compose exec app node server/cli.js add-user <email> "<Ime>" <ceo|manager|pregled|dispecer|vozac>
 //   docker compose exec app node server/cli.js reset-password <email>
 //   docker compose exec app node server/cli.js users
 //   docker compose exec app node server/cli.js import /data/import.json
@@ -10,8 +10,9 @@ const path = require("node:path");
 const { Store } = require("./store");
 const { Auth } = require("./auth");
 
+const APPCFG = require("./app-config");
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
-const store = new Store(path.join(DATA_DIR, "gardex.db"));
+const store = new Store(path.join(DATA_DIR, APPCFG.dbFile), APPCFG.roles);
 const auth = new Auth(store);
 const [cmd, ...a] = process.argv.slice(2);
 

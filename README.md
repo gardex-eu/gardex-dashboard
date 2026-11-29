@@ -112,3 +112,28 @@ Zakazani zadaci u Claude-u koriste konektor **Gardex baza** (adresa iz install.s
 Kolekcije: products, orders, leads, calls, docs, ads, moves, reports, todos, recs, listings, msgs, mxracuni, posts, kampanje, settings (firma, sync, inbox, marketing, oglasi).
 
 Sličice objava (`thumbs/<DriveFileId>.jpg`) server sam preuzima sa Drive-a (folder Objave je javan) – agenti više ne moraju da ih prave.
+
+## PLANET GLOBAL dashboard (isti server, isti kod)
+
+Drugi dashboard radi iz istog repoa kao poseban kontejner (`planetglobal-dashboard`) sa svojom bazom (`data-pg/planetglobal.db`) i adresom **https://pg.77-216-144-204.sslip.io**.
+
+| Fajl | Šta je |
+|---|---|
+| `apps/planetglobal/public/index.html` | PLANET GLOBAL dashboard (isti kao na claude.ai) |
+| `apps/planetglobal/public/shim.js` | veza sa serverom: baza, prijava, Claude, Gmail, Drive, Minimax |
+| `server/pg.js` | Claude (Anthropic API), Gmail i Google Drive (jedan Google nalog firme), Minimax preko AnythingMCP |
+| `server/app-config.js` | koja aplikacija radi u kontejneru (`APP=planetglobal`), uloge i nazivi |
+| `docker-compose.pg.yml`, `deploy/install-pg.sh` | pokretanje i jednokratna instalacija |
+
+**Uloge:** Vlasnik (sve + korisnici), Dispečer (sve vidi i menja), Samo pregled, **Vozač** (fiksno: vidi samo ture svog vozila bez cena i klijenata, šalje CMR i sipanje kamerom direktno u dashboard).
+
+**Instalacija (jednom):**
+
+1. Na serveru: `bash /opt/gardex-dashboard/deploy/install-pg.sh` (napravi `.env.pg`, doda HTTPS adresu, pokrene, napravi vlasnika). Podaci sa claude.ai: pre toga stavi `planetglobal-export.json` u `/opt/gardex-dashboard/data-pg/import.json`.
+2. U `/opt/gardex-dashboard/.env.pg` upiši ključeve, pa `docker compose -f docker-compose.pg.yml --env-file .env.pg up -d`:
+   - `ANTHROPIC_API_KEY` – console.anthropic.com → API Keys (čitanje naloga, CMR, računa za gorivo, procena km). Bez njega se nalozi unose ručno.
+   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` – Google Cloud → APIs & Services: uključi Gmail API i Google Drive API, OAuth consent screen (External, dodaj svoj nalog kao test user ili Publish), Credentials → OAuth client ID → Web application, redirect URI `https://pg.77-216-144-204.sslip.io/oauth/google`. Zatim u dashboardu: Korisnici i dozvole → **Poveži Google nalog** (nalog firme, npr. planetglobal.dispo@gmail.com).
+   - `PG_AMCP_URL`, `PG_AMCP_API_KEY` – AnythingMCP server sa konektorom Minimax PLANET GLOBAL (alati `mx_find_customer`, `mx_create_customer`, `mx_create_invoice`, `mx_issue_invoice_pdf`).
+3. Posle toga svaka izmena na `main` sama osvežava oba dashboarda.
+
+Komande: isto kao gore, samo `docker compose -f docker-compose.pg.yml --env-file .env.pg exec pg node server/cli.js ...`.

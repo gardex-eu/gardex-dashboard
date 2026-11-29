@@ -2,6 +2,7 @@ FROM node:22-alpine
 WORKDIR /app
 COPY server ./server
 COPY public ./public
+COPY apps ./apps
 ENV NODE_ENV=production \
     DATA_DIR=/data \
     PORT=8080 \

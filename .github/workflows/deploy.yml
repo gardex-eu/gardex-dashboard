@@ -21,7 +21,7 @@ jobs:
 
       - name: Provera koda
         run: |
-          for f in server/*.js public/*.js; do node --check "$f"; done
+          for f in server/*.js public/*.js apps/*/public/*.js; do node --check "$f"; done
           echo "Kod je ispravan."
 
       - name: SSH ključ
@@ -47,7 +47,7 @@ jobs:
           HOST: ${{ secrets.SERVER_HOST }}
         run: |
           rsync -az --delete -e "ssh -i ~/.ssh/deploy" \
-            --exclude '.git' --exclude 'data/' --exclude '.env' \
+            --exclude '.git' --exclude 'data/' --exclude '.env' --exclude 'data-pg/' --exclude '.env.pg' \
             ./ "root@$HOST:/opt/gardex-dashboard/"
 
       - name: Pokretanje nove verzije
@@ -63,9 +63,21 @@ jobs:
             docker compose up -d --build
             sleep 5
             docker compose ps
-            docker image prune -f >/dev/null
             if docker compose exec -T app wget -qO- http://127.0.0.1:8080/healthz | grep -q ok; then
-              echo "Dashboard radi."
+              echo "Gardex dashboard radi."
             else
-              echo "Dashboard ne odgovara – poslednji logovi:"; docker compose logs --tail 40 app; exit 1
-            fi'
+              echo "Gardex dashboard ne odgovara – poslednji logovi:"; docker compose logs --tail 40 app; exit 1
+            fi
+            if [ -f .env.pg ]; then
+              PG="docker compose -f docker-compose.pg.yml --env-file .env.pg"
+              $PG up -d --build
+              sleep 5
+              if $PG exec -T pg wget -qO- http://127.0.0.1:8080/healthz | grep -q ok; then
+                echo "PLANET GLOBAL dashboard radi."
+              else
+                echo "PLANET GLOBAL dashboard ne odgovara – poslednji logovi:"; $PG logs --tail 40 pg; exit 1
+              fi
+            else
+              echo "PLANET GLOBAL još nije instaliran (bash deploy/install-pg.sh)."
+            fi
+            docker image prune -f >/dev/null'

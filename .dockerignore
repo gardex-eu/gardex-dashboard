@@ -4,3 +4,6 @@ data
 .github
 deploy
 *.md
+
+data-pg
+.env.pg

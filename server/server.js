@@ -9,20 +9,23 @@ const { Auth } = require("./auth");
 const { McpClient } = require("./mcp-client");
 const { createAgentMcp } = require("./agent-mcp");
 const agentAi = require("./agent-ai");
+const APPCFG = require("./app-config");
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
-const PUBLIC = path.join(__dirname, "..", "public");
+const PUBLIC = path.join(__dirname, "..", "public");       // zajedničko: prijava, administracija
+const APP_PUBLIC = APPCFG.publicDir;                         // stranica ove aplikacije (index.html, shim.js)
 const AGENT_SECRET = process.env.AGENT_MCP_SECRET || "";
 const SECURE_COOKIE = process.env.COOKIE_SECURE !== "0";
 // Alati koje sme da pozove dugme "Objavi odmah" (ništa drugo iz pregledača)
 const MCP_TOOLS = (process.env.MCP_ALLOWED_TOOLS || "facebook_pages_create_photo_post,instagram_create_media_container,instagram_get_container_status,instagram_publish_media,instagram_get_media").split(",").map(s => s.trim()).filter(Boolean);
 
-const store = new Store(path.join(DATA_DIR, "gardex.db"));
+const store = new Store(path.join(DATA_DIR, APPCFG.dbFile), APPCFG.roles);
 const auth = new Auth(store);
 const mcp = new McpClient({ url: process.env.AMCP_URL, apiKey: process.env.AMCP_API_KEY,
   authHeader: process.env.AMCP_AUTH_HEADER || "X-API-Key", authPrefix: process.env.AMCP_AUTH_PREFIX !== undefined ? (process.env.AMCP_AUTH_PREFIX.trim() ? process.env.AMCP_AUTH_PREFIX.trim() + " " : "") : "" });
 const agentMcp = createAgentMcp(store);
+const pg = APPCFG.name === "planetglobal" ? require("./pg").create({ store, auth, Auth, readBody, send, fail, storeErr: (...a) => storeErr(...a) }) : null;
 
 if (!AGENT_SECRET || AGENT_SECRET.length < 24) console.warn("UPOZORENJE: AGENT_MCP_SECRET nije podešen (min 24 znaka) – MCP za agente je isključen.");
 
@@ -56,6 +59,21 @@ function serveFile(res, file, extraHeaders = {}) {
     send(res, 200, buf, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-cache", ...extraHeaders });
   });
 }
+// prijava i administracija sa nazivom ove aplikacije
+function serveBranded(res, file, user) {
+  fs.readFile(file, "utf8", (err, html) => {
+    if (err) return fail(res, 404, "not_found", "Nema fajla");
+    if (APPCFG.name !== "gardex") {
+      html = html.split("Gardex kontrolni centar").join(APPCFG.title).split("RENE GROUP d.o.o.").join(APPCFG.sub)
+        .split('class="logo">G<').join('class="logo">' + APPCFG.letter + '<').split("· Gardex<").join("· " + APPCFG.short + "<")
+        .split("Nazad na kontrolni centar").join("Nazad na dashboard");
+      if (APPCFG.cols) html = html.replace("<script>", "<script>window.GX_COLS=" + JSON.stringify(APPCFG.cols).replace(/</g, "\\u003c") + ";</script>\n<script>");
+    }
+    send(res, 200, html, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+  });
+}
+function dec(mm) { try { return mm.map(x => decodeURIComponent(x)); } catch (_) { return null; } }
+const STATIC_RE = /^\/[A-Za-z0-9_\-]+\.(js|css|svg|png|jpg|ico|json)$/;
 function storeErr(res, e) {
   const map = { invalid_argument: 400, not_found: 404, conflict: 409, permission_denied: 403 };
   if (e instanceof StoreError) return fail(res, map[e.code] || 400, e.code, e.message);
@@ -107,17 +125,22 @@ async function route(req, res) {
   const user = auth.session(sid);
 
   // stranice
-  if (m === "GET" && (p === "/login" || p === "/login.html")) return serveFile(res, path.join(PUBLIC, "login.html"));
-  if (m === "GET" && (p === "/shim.js" || p === "/login.js" || p === "/favicon.svg")) return serveFile(res, path.join(PUBLIC, p.slice(1)));
+  if (m === "GET" && (p === "/login" || p === "/login.html")) return serveBranded(res, path.join(PUBLIC, "login.html"));
+  if (m === "GET" && STATIC_RE.test(p)) {
+    const own = path.join(APP_PUBLIC, p.slice(1));
+    return serveFile(res, fs.existsSync(own) ? own : path.join(PUBLIC, p.slice(1)));
+  }
   if (m === "GET" && (p === "/" || p === "/index.html")) {
     if (!user) { res.writeHead(302, { Location: "/login" }); return res.end(); }
-    return serveFile(res, path.join(PUBLIC, "index.html"));
+    return serveFile(res, path.join(APP_PUBLIC, "index.html"));
   }
   if (m === "GET" && (p === "/admin" || p === "/admin.html")) {
     if (!user) { res.writeHead(302, { Location: "/login" }); return res.end(); }
     if (!user.perms.admin) { res.writeHead(302, { Location: "/" }); return res.end(); }
-    return serveFile(res, path.join(PUBLIC, "admin.html"));
+    return serveBranded(res, path.join(PUBLIC, "admin.html"));
   }
+  // Google prijava (povratak sa accounts.google.com) – bez kolačića, proverava se jednokratni "state"
+  if (pg && m === "GET" && p === "/oauth/google") return pg.oauthCallback(req, res, url);
   if (m === "GET" && p.startsWith("/thumbs/")) {
     if (!user) return fail(res, 401, "unauthenticated", "Prijavi se");
     const id = p.slice(8).replace(/\.jpg$/, "");
@@ -143,7 +166,10 @@ async function route(req, res) {
 
   if (!user) return fail(res, 401, "unauthenticated", "Prijavi se");
 
-  if (p === "/api/me" && m === "GET") return send(res, 200, { ...user, mcp: mcp.configured, ai: agentAi.enabled(), aiAuto: agentAi.configured() });
+  if (p === "/api/me" && m === "GET") {
+    if (pg) return send(res, 200, { ...user, app: APPCFG.name, driver: !!user.perms.driver, ...pg.status(user) });
+    return send(res, 200, { ...user, mcp: mcp.configured, ai: agentAi.enabled(), aiAuto: agentAi.configured() });
+  }
   if (p === "/api/me/password" && m === "POST") {
     const b = await readBody(req, 10000);
     const full = store.db.prepare("SELECT pass FROM users WHERE id=?").get(user.id);
@@ -154,33 +180,37 @@ async function route(req, res) {
 
   // podaci
   let mm;
-  if (m === "GET" && (mm = p.match(/^\/api\/col\/([A-Za-z0-9_\-.]+)$/))) {
-    if (!Auth.can(user.perms, mm[1], "r")) return fail(res, 403, "permission_denied", "Nemaš pristup: " + mm[1]);
-    try { return send(res, 200, store.list(mm[1], { orderBy: url.searchParams.get("orderBy"), dir: url.searchParams.get("dir"), limit: url.searchParams.get("limit") || 1000 })); }
+  if (m === "GET" && (mm = p.match(/^\/api\/col\/([^/]+)$/)) && (mm = dec(mm))) {
+    if (!Auth.canDoc(user, mm[1], undefined, "r")) return fail(res, 403, "permission_denied", "Nemaš pristup: " + mm[1]);
+    try {
+      if (Auth.ownOnly(user, mm[1])) { const d = store.get(mm[1], String(user.id)); return send(res, 200, { docs: d ? [d] : [], total: d ? 1 : 0, nextOffset: null }); }
+      return send(res, 200, store.list(mm[1], { orderBy: url.searchParams.get("orderBy"), dir: url.searchParams.get("dir"), limit: url.searchParams.get("limit") || 1000 }));
+    }
     catch (e) { return storeErr(res, e); }
   }
-  if (m === "GET" && (mm = p.match(/^\/api\/doc\/([A-Za-z0-9_\-.]+)\/([A-Za-z0-9_\-.]+)$/))) {
-    if (!Auth.can(user.perms, mm[1], "r")) return fail(res, 403, "permission_denied", "Nemaš pristup: " + mm[1]);
+  if (m === "GET" && (mm = p.match(/^\/api\/doc\/([^/]+)\/([^/]+)$/)) && (mm = dec(mm))) {
+    if (!Auth.canDoc(user, mm[1], mm[2], "r")) return fail(res, 403, "permission_denied", "Nemaš pristup: " + mm[1]);
     try { const d = store.get(mm[1], mm[2]); return send(res, 200, d ? { exists: true, ...d } : { exists: false, id: mm[2] }); }
     catch (e) { return storeErr(res, e); }
   }
   if (m === "POST" && p === "/api/write") {
     try {
       const b = await readBody(req);
-      const r = store.write(b.ops, user.email, col => Auth.can(user.perms, col, "w"));
+      const r = store.write(b.ops, user.email, (col, id) => Auth.canDoc(user, col, id, "w"));
       return send(res, 200, { ok: true, results: r });
     } catch (e) { return storeErr(res, e); }
   }
   if (m === "GET" && p === "/api/events") {
     res.writeHead(200, { ...SEC_HEADERS, "Content-Type": "text/event-stream", "Cache-Control": "no-store", "Connection": "keep-alive", "X-Accel-Buffering": "no" });
     res.write("retry: 3000\n\n");
-    const l = col => { if (Auth.can(user.perms, col, "r")) res.write(`event: change\ndata: ${JSON.stringify({ col })}\n\n`); };
+    const l = col => { if (Auth.canDoc(user, col, undefined, "r")) res.write(`event: change\ndata: ${JSON.stringify({ col })}\n\n`); };
     listeners.add(l);
     const hb = setInterval(() => res.write(": ping\n\n"), 25000);
     const check = setInterval(() => { if (!auth.session(sid)) { res.write("event: logout\ndata: {}\n\n"); res.end(); } }, 60000);
     req.on("close", () => { listeners.delete(l); clearInterval(hb); clearInterval(check); });
     return;
   }
+  if (pg && p.startsWith("/api/pg/")) return pg.route(req, res, p, m, user, url);
   if (m === "POST" && p === "/api/ai/request") {
     if (!agentAi.enabled()) return fail(res, 503, "not_configured", "AI asistent je isključen na serveru.");
     let b; try { b = await readBody(req, 1024 * 1024); } catch (e) { return storeErr(res, e); }
@@ -247,7 +277,7 @@ async function route(req, res) {
 const server = http.createServer((req, res) => {
   route(req, res).catch(e => { if (!res.headersSent) storeErr(res, e); else res.end(); });
 });
-server.listen(PORT, () => console.log(`Gardex kontrolni centar radi na portu ${PORT}`));
+server.listen(PORT, () => console.log(`${APPCFG.title} radi na portu ${PORT}`));
 
 // dnevna rezervna kopija baze (data/backups, čuva 14 dana)
 function backupDaily() { try { console.log("Backup:", store.backup(path.join(DATA_DIR, "backups"))); } catch (e) { console.error("Backup nije uspeo:", e.message); } agentAi.cleanup(store); }

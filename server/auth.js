@@ -33,7 +33,9 @@ class Auth {
   roles() { return this.db.prepare("SELECT * FROM roles ORDER BY name").all().map(r => ({ name: r.name, label: r.label, perms: JSON.parse(r.perms) })); }
   saveRole(name, label, perms) {
     if (!/^[a-z0-9_\-]{2,30}$/.test(name)) throw new Error("Ime uloge: mala slova, brojevi, - i _");
+    const prev = this.role(name);
     const clean = { admin: !!perms.admin, collections: {} };
+    if (perms.driver || (prev && prev.perms.driver)) { clean.driver = true; clean.admin = false; }
     for (const [k, v] of Object.entries(perms.collections || {})) {
       if (!/^[A-Za-z0-9_\-.*]{1,64}$/.test(k)) continue;
       clean.collections[k] = v === "rw" ? "rw" : v === "r" ? "r" : "";
@@ -52,8 +54,29 @@ class Auth {
     this.db.prepare("DELETE FROM roles WHERE name=?").run(name);
   }
 
+  // Vozač (PLANET GLOBAL): fiksne dozvole – samo sopstveni dokumenti, bez cena i klijenata.
+  //  čita: roles/<ja>, drv/<ja>, join/<ja>, pub/*, cmrq.<ja>.items/*, cmrq.<ja>.blobs/*
+  //  piše: join/<ja>, cmrq.<ja>.items/*, cmrq.<ja>.blobs/*
+  static driverCan(uid, col, id, mode) {
+    const me = String(uid);
+    if (col === "cmrq." + me + ".items" || col === "cmrq." + me + ".blobs") return true;
+    if (col === "join") return id === undefined ? mode === "r" : id === me;
+    if (col === "roles" || col === "drv") return mode === "r" && (id === undefined || id === me);
+    if (col === "pub") return mode === "r";
+    return false;
+  }
+  // id === undefined: provera za celu kolekciju (za vozača znači "sme da vidi bar svoj dokument")
+  static canDoc(user, col, id, mode) {
+    if (!user || !user.perms) return false;
+    if (user.perms.driver) return Auth.driverCan(user.id, col, id, mode);
+    return Auth.can(user.perms, col, mode);
+  }
+  // vozač u listi kolekcije vidi samo svoj dokument (roles, drv, join)
+  static ownOnly(user, col) { return !!(user && user.perms && user.perms.driver && ["roles", "drv", "join"].includes(col)); }
+
   static can(perms, col, mode) {
     if (!perms) return false;
+    if (perms.driver) return false;
     const c = perms.collections || {};
     const v = c[col] !== undefined ? c[col] : (c["*"] || "");
     return mode === "w" ? v === "rw" : v === "r" || v === "rw";

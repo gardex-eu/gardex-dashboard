@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
 
-const NAME_RE = /^[A-Za-z0-9_\-.]{1,200}$/;
+const NAME_RE = /^[A-Za-z0-9_\-.~:@+]{1,200}$/; // isti znakovi kao baza claude.ai artifakta
 const FIELD_RE = /^[A-Za-z0-9_]{1,64}$/;
 
 class StoreError extends Error {
@@ -32,7 +32,7 @@ function newId() {
 }
 
 class Store extends EventEmitter {
-  constructor(file) {
+  constructor(file, seedRoles) {
     super();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     this.file = file;
@@ -59,9 +59,12 @@ class Store extends EventEmitter {
     const n = this.db.prepare("SELECT COUNT(*) c FROM roles").get().c;
     if (!n) {
       const ins = this.db.prepare("INSERT INTO roles (name,label,perms) VALUES (?,?,?)");
-      ins.run("ceo", "CEO", JSON.stringify({ admin: true, collections: { "*": "rw" } }));
-      ins.run("manager", "Manager", JSON.stringify({ admin: false, collections: { "*": "rw" } }));
-      ins.run("pregled", "Samo pregled", JSON.stringify({ admin: false, collections: { "*": "r" } }));
+      const seed = seedRoles || [
+        ["ceo", "CEO", { admin: true, collections: { "*": "rw" } }],
+        ["manager", "Manager", { admin: false, collections: { "*": "rw" } }],
+        ["pregled", "Samo pregled", { admin: false, collections: { "*": "r" } }],
+      ];
+      for (const [name, label, perms] of seed) ins.run(name, label, JSON.stringify(perms));
     }
   }
 
@@ -127,7 +130,7 @@ class Store extends EventEmitter {
         } else {
           [col, id] = Store.split(o.path);
         }
-        if (!canWrite(col)) throw new StoreError("permission_denied", "Nemaš pravo izmene u: " + col);
+        if (!canWrite(col, id)) throw new StoreError("permission_denied", "Nemaš pravo izmene u: " + col);
         const cur = this.db.prepare("SELECT * FROM docs WHERE col=? AND id=?").get(col, id);
         if (o.ifVersion !== undefined && o.ifVersion !== null && cur && Number(o.ifVersion) !== cur.version)
           throw new StoreError("conflict", `Dokument ${col}/${id} je u međuvremenu izmenjen (verzija ${cur.version}, poslato ${o.ifVersion}). Pročitaj ga ponovo.`);

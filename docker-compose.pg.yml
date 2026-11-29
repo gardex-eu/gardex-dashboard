@@ -1,0 +1,20 @@
+# PLANET GLOBAL dashboard: isti kod kao Gardex, druga stranica (apps/planetglobal) i druga baza (data-pg).
+# Pokretanje: docker compose -f docker-compose.pg.yml up -d --build   (radi deploy kad postoji .env.pg)
+name: planetglobal
+services:
+  pg:
+    build: .
+    container_name: planetglobal-dashboard
+    restart: unless-stopped
+    env_file: .env.pg
+    environment:
+      APP: planetglobal
+    volumes:
+      - ./data-pg:/data
+    networks:
+      - amcp
+
+networks:
+  amcp:
+    external: true
+    name: ${AMCP_NETWORK:-anythingmcp_default}
