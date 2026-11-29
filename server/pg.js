@@ -8,8 +8,23 @@ const crypto = require("node:crypto");
 const { McpClient } = require("./mcp-client");
 
 const AI_KEY = process.env.ANTHROPIC_API_KEY || "";
-const AI_MODEL = process.env.AI_MODEL || "claude-sonnet-4-5";
-const AI_MODEL_QUICK = process.env.AI_MODEL_QUICK || "claude-haiku-4-5";
+// Model: iz .env.pg (AI_MODEL / AI_MODEL_QUICK) ili sam bira najnoviji Sonnet / Haiku sa liste modela naloga
+const AI_MODEL_ENV = process.env.AI_MODEL || "";
+const AI_MODEL_QUICK_ENV = process.env.AI_MODEL_QUICK || "";
+let models = { main: "", quick: "", at: 0 };
+async function pickModels(force) {
+  if (!force && models.main && Date.now() - models.at < 24 * 3600e3) return models;
+  let ids = [];
+  try {
+    const r = await fetch("https://api.anthropic.com/v1/models?limit=100", { headers: { "x-api-key": AI_KEY, "anthropic-version": "2023-06-01" } });
+    const j = await r.json();
+    ids = (j.data || []).map(m => m.id); // najnoviji su prvi
+  } catch (_) {}
+  const first = re => ids.find(id => re.test(id)) || "";
+  models = { main: AI_MODEL_ENV || first(/sonnet/i) || first(/opus/i) || ids[0] || "", quick: AI_MODEL_QUICK_ENV || first(/haiku/i) || first(/sonnet/i) || ids[0] || "", at: Date.now() };
+  if (!models.main) models.at = 0;
+  return models;
+}
 const AI_DAILY = parseInt(process.env.AI_DAILY_LIMIT || "300", 10);
 const G_ID = process.env.GOOGLE_CLIENT_ID || "";
 const G_SECRET = process.env.GOOGLE_CLIENT_SECRET || "";
@@ -54,12 +69,14 @@ function create({ store, auth, Auth, readBody, send, fail }) {
       content.push({ type: "image", source: { type: "base64", media_type: type, data: im.data } });
     }
     content.push({ type: "text", text: prompt + (b.json ? "\n\nReply with only the JSON, no other text and no code fences." : "") });
+    const md = await pickModels();
+    if (!md.main) throw new ToolErr("upstream_error", "Ne mogu da pročitam listu Claude modela (proveri ključ i kredit na console.anthropic.com).");
     const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 180000);
     let r, j;
     try {
       r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: ctrl.signal,
         headers: { "x-api-key": AI_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model: b.tier === "quick" ? AI_MODEL_QUICK : AI_MODEL, max_tokens: 4096, messages: [{ role: "user", content }] }) });
+        body: JSON.stringify({ model: b.tier === "quick" ? md.quick : md.main, max_tokens: 4096, messages: [{ role: "user", content }] }) });
       j = await r.json().catch(() => ({}));
     } catch (e) { throw new ToolErr("upstream_error", "Claude nije odgovorio (" + (e.name === "AbortError" ? "isteklo vreme" : e.message) + ")"); }
     finally { clearTimeout(t); }
@@ -67,6 +84,7 @@ function create({ store, auth, Auth, readBody, send, fail }) {
       const msg = (j.error && j.error.message) || ("HTTP " + r.status);
       if (r.status === 401 || r.status === 403) throw new ToolErr("not_configured", "Anthropic API ključ nije ispravan.", 503);
       if (r.status === 429 || r.status === 529) throw new ToolErr("rate_limited", "Claude je zauzet, pokušaj za minut.", 429);
+      if (r.status === 404 && /model/i.test(msg)) { models.at = 0; throw new ToolErr("upstream_error", msg); }
       if (r.status === 400 && /image/i.test(msg)) throw new ToolErr("image_rejected", msg, 400);
       throw new ToolErr("upstream_error", msg);
     }
@@ -258,7 +276,7 @@ function create({ store, auth, Auth, readBody, send, fail }) {
       if (m === "GET" && p === "/api/pg/status") {
         const base = status(user);
         if (!user.perms.admin) return send(res, 200, base);
-        return send(res, 200, { ...base, googleSetup: googleSetup(), googleEmail: getS("google_email"), aiModel: AI_MODEL, redirectUri: PUBLIC_URL + "/oauth/google" });
+        return send(res, 200, { ...base, googleSetup: googleSetup(), googleEmail: getS("google_email"), aiModel: AI_KEY ? ((await pickModels()).main || "nepoznat – proveri ključ") : "", redirectUri: PUBLIC_URL + "/oauth/google" });
       }
       if (user.perms.driver) return fail(res, 403, "permission_denied", "Vozač nema pristup");
       if (p.startsWith("/api/pg/google/")) {

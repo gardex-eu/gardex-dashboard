@@ -32,8 +32,8 @@ AGENT_MCP_SECRET=$SECRET
 
 # Claude (čitanje naloga, CMR, računa za gorivo, procena km): ključ sa console.anthropic.com → API Keys
 ANTHROPIC_API_KEY=
-# AI_MODEL=claude-sonnet-4-5
-# AI_MODEL_QUICK=claude-haiku-4-5
+# AI_MODEL=      (prazno = najnoviji Sonnet sa naloga)
+# AI_MODEL_QUICK= (prazno = najnoviji Haiku)
 # AI_DAILY_LIMIT=300
 
 # Gmail i Google Drive (jedan Google nalog firme): Google Cloud → OAuth client (Web application),
