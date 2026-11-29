@@ -834,7 +834,7 @@ function oglasForm(){
     const p = S.products.find(x=>x.id===val("og-p")); const pls = [...document.querySelectorAll(".og-pl:checked")].map(x=>x.value);
     if(!p || !pls.length){ toast("Izaberi proizvod i bar jedan sajt."); return; }
     const cena = num(val("og-c")) || num(p.cena); const jez = [...new Set(pls.map(id=>platf(id).jezik))];
-    const btn = e.submitter; if(btn) btn.disabled = true; $("#og-st").textContent = "Agent piše oglase… (obično 1–2 minuta)";
+    const btn = e.submitter; if(btn) btn.disabled = true; $("#og-st").textContent = (window.__gxAiManual?"Zahtev je poslat – na claude.ai klikni Run now kod „Gardex asistent“ (1–2 min).":"Agent piše oglase… (obično 1–2 minuta)");
     let texts = {};
     if(AI.sample){
       try{
@@ -888,7 +888,7 @@ async function msgReply(m){
 async function msgGen(m){
   const st = $("#mr-st"), ta = $("#mr-t"); if(!AI.sample){ if(st) st.textContent="AI nije dostupan, napiši odgovor ručno."; return; }
   const l = S.listings.find(x=>x.id===m.listingId); const p = l ? S.products.find(x=>x.id===l.productId) : null;
-  if(st) st.textContent = "Agent piše odgovor… (obično 1–2 minuta)";
+  if(st) st.textContent = (window.__gxAiManual?"Zahtev je poslat – na claude.ai klikni Run now kod „Gardex asistent“ (1–2 min).":"Agent piše odgovor… (obično 1–2 minuta)");
   try{
     const r = await AI.sample(`Napiši kratak, ljubazan odgovor kupcu ${isInbox(m)?(m.platforma==="email"?"u email odgovoru (Gardex, gardex@rene-group.com), sa pozdravom i potpisom Gardex tim":"u privatnoj poruci na "+platf(m.platforma).naziv+" (profil Gardex)"):"na oglasnom sajtu "+platf(m.platforma).naziv}. Odgovori na JEZIKU NA KOM JE KUPAC PISAO.
 Prodavac: Gardex (${(S.firma||{}).naziv||"RENE GROUP d.o.o."}), magacin ${(S.firma||{}).skladiste||"Kamnik, Slovenija"}, telefon ${(S.firma||{}).tel||""}, web gardex.eu.
@@ -975,7 +975,7 @@ $("#ai-form").onsubmit = async e => {
   if(!AI.sample){ aiAdd("a err","AI asistent još nije uključen na ovom serveru."); return; }
   $("#ai-in").value=""; aiAdd("u", txt);
   AI.turns.push({role:"user", content:txt}); if(AI.turns.length>12) AI.turns = AI.turns.slice(-12); while(AI.turns.length && AI.turns[0].role!=="user") AI.turns.shift();
-  const bubble = aiAdd("a","Agent radi na tome… (obično 1–2 minuta)"); AI.busy=true; $("#ai-send").disabled=true; $("#ai-stop").hidden=false;
+  const bubble = aiAdd("a",(window.__gxAiManual?"Zahtev je poslat agentu. Na claude.ai → Scheduled tasks → „Gardex asistent“ klikni Run now – odgovor stiže za 1–2 min.":"Agent radi na tome… (obično 1–2 minuta)")); AI.busy=true; $("#ai-send").disabled=true; $("#ai-stop").hidden=false;
   AI.ctl = new AbortController();
   const input = [{role:"user", content: AI_RULES + "\n\nTRENUTNI PODACI:\n" + JSON.stringify(aiData()).slice(0,150000)}, ...AI.turns];
   try{

@@ -11,6 +11,8 @@ let lastFire = 0;
 let pendingTimer = null;
 
 function configured() { return !!(FIRE_URL && FIRE_TOKEN); }
+// AI asistent je uvek uključen; bez API okidača agent se pokreće ručno (Run now na claude.ai)
+function enabled() { return process.env.AGENT_AI !== "0"; }
 
 async function fireNow(reason) {
   lastFire = Date.now();
@@ -35,6 +37,7 @@ async function fireNow(reason) {
 // Pokreni agenta; ako je upravo pokrenut, zakaži jedno pokretanje posle kratke pauze
 // (za slučaj da je prethodni agent već završio pre nego što je ovaj zahtev stigao).
 function fire(store, id) {
+  if (!configured()) return Promise.resolve();
   const wait = lastFire + MIN_GAP_MS - Date.now();
   if (wait <= 0) {
     return fireNow("Novi zahtev za AI asistenta: ai/" + id).catch(e => markError(store, id, e.message));
@@ -66,4 +69,4 @@ function cleanup(store) {
   } catch (_) {}
 }
 
-module.exports = { configured, fire, cleanup };
+module.exports = { configured, enabled, fire, cleanup };

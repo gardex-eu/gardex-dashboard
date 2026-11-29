@@ -108,7 +108,7 @@
 
   /* ---------- AI preko agenta (zamena za "sample") ---------- */
   // Svaki AI poziv postaje zahtev u kolekciji "ai"; server pokreće agenta, a mi čekamo njegov odgovor.
-  const AI_TIMEOUT_MS = 8 * 60 * 1000;
+  const AI_TIMEOUT_MS = 30 * 60 * 1000;
   function currentView() { try { const c = document.getElementById("ai-ctx"); if (c && c.textContent) return c.textContent.replace(/^Kartica:\s*/, "").slice(0, 40); return (location.hash || "").replace(/^#\/?/, "").split(/[/?]/)[0] || ""; } catch (_) { return ""; } }
   async function agentRequest(format, input, opts = {}) {
     const signal = opts.signal;
@@ -125,7 +125,7 @@
       if (signal) signal.addEventListener("abort", onAbort);
       const check = async () => {
         if (done) return;
-        if (Date.now() - started > AI_TIMEOUT_MS) return finish(reject, err("timeout", "Agent nije odgovorio za 8 minuta. Pokušaj ponovo."));
+        if (Date.now() - started > AI_TIMEOUT_MS) return finish(reject, err("timeout", "Agent nije odgovorio za 30 minuta. Proveri da li je zadatak „Gardex asistent“ pokrenut (Run now) i pokušaj ponovo."));
         let d; try { d = await api("GET", "/api/doc/ai/" + enc(id)); } catch (_) { return; }
         if (!d.exists) return;
         const x = d.data || {};
@@ -210,6 +210,7 @@
 
   mePromise.then(me => {
     if (!me) return;
+    window.__gxAiManual = !!(me.ai && !me.aiAuto);
     const mount = () => {
       const st = el("style"); st.textContent = css; document.head.append(st);
       const box = el("div", { id: "gx-user" });

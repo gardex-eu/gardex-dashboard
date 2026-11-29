@@ -143,7 +143,7 @@ async function route(req, res) {
 
   if (!user) return fail(res, 401, "unauthenticated", "Prijavi se");
 
-  if (p === "/api/me" && m === "GET") return send(res, 200, { ...user, mcp: mcp.configured, ai: agentAi.configured() });
+  if (p === "/api/me" && m === "GET") return send(res, 200, { ...user, mcp: mcp.configured, ai: agentAi.enabled(), aiAuto: agentAi.configured() });
   if (p === "/api/me/password" && m === "POST") {
     const b = await readBody(req, 10000);
     const full = store.db.prepare("SELECT pass FROM users WHERE id=?").get(user.id);
@@ -182,7 +182,7 @@ async function route(req, res) {
     return;
   }
   if (m === "POST" && p === "/api/ai/request") {
-    if (!agentAi.configured()) return fail(res, 503, "not_configured", "AI agent još nije povezan (nedostaje AGENT_FIRE_URL / AGENT_FIRE_TOKEN na serveru).");
+    if (!agentAi.enabled()) return fail(res, 503, "not_configured", "AI asistent je isključen na serveru.");
     let b; try { b = await readBody(req, 1024 * 1024); } catch (e) { return storeErr(res, e); }
     const format = b.format === "json" ? "json" : "text";
     const input = typeof b.input === "string" ? b.input : Array.isArray(b.input) ? b.input.filter(x => x && typeof x.content === "string" && (x.role === "user" || x.role === "assistant")).map(x => ({ role: x.role, content: x.content })) : null;
@@ -191,7 +191,7 @@ async function route(req, res) {
       const r = store.write([{ op: "add", path: "ai", data: { format, input, kartica: String(b.kartica || "").slice(0, 40), status: "ceka", createdAt: new Date().toISOString(), korisnik: user.email } }], user.email, () => true);
       const id = r[0].id;
       agentAi.fire(store, id);
-      return send(res, 200, { ok: true, id });
+      return send(res, 200, { ok: true, id, manual: !agentAi.configured() });
     } catch (e) { return storeErr(res, e); }
   }
   if (m === "POST" && p === "/api/mcp/call") {

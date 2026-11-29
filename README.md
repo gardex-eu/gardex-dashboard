@@ -97,7 +97,7 @@ docker compose exec app node server/cli.js import /data/import.json   # uvoz pod
 
 Asistent na svakoj kartici, „Napiši ponovo“ i „AI piše oglase“ ne zovu AI direktno: dashboard upiše zahtev u kolekciju `ai`, server odmah pokrene zakazani zadatak **Gardex asistent** preko njegovog API okidača, agent upiše odgovor (obično 1–2 minuta), a izmene se primenjuju tek na klik **Primeni**. Radi preko claude.ai pretplate, bez posebnog API ključa.
 
-Podešavanje (jednom): claude.ai/code/routines → Gardex asistent → Add another trigger → API → Generate token. URL i token u `.env` kao `AGENT_FIRE_URL=` i `AGENT_FIRE_TOKEN=`, pa `docker compose up -d`. Bez njih dugme asistenta se ne prikazuje. Stari zahtevi (>7 dana) se brišu automatski.
+Bez API okidača (trenutno stanje naloga): posle slanja pitanja klikni **Run now** kod zadatka „Gardex asistent“ na claude.ai (Scheduled tasks); dashboard čeka odgovor do 30 minuta. Kad API okidač postane dostupan: zadatak → Add another trigger → API → Generate token, pa URL i token u `.env` kao `AGENT_FIRE_URL=` i `AGENT_FIRE_TOKEN=` i `docker compose up -d` – tada se agent pokreće sam. Stari zahtevi (>7 dana) se brišu automatski.
 
 ## MCP za agente
 
