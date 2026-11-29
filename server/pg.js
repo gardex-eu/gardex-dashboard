@@ -219,7 +219,14 @@ function create({ store, auth, Auth, readBody, send, fail }) {
       const enc = s => /^[\x20-\x7e]*$/.test(s) ? s : "=?UTF-8?B?" + Buffer.from(s, "utf8").toString("base64") + "?=";
       const wrap = b => b.toString("base64").replace(/.{76}/g, "$&\r\n");
       const head = [`To: ${to.join(", ")}`, cc.length ? `Cc: ${cc.join(", ")}` : "", `Subject: ${enc(String(a.subject || "").replace(/[\r\n]+/g, " "))}`, "MIME-Version: 1.0"].filter(Boolean);
-      const textPart = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(Buffer.from(String(a.body || ""), "utf8"))].join("\r\n");
+      // **tekst** u poruci = podebljano: šalje se i HTML verzija (tekstualna bez zvezdica)
+      const bodyTxt = String(a.body || "");
+      const htmlEsc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const plainPart = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(Buffer.from(bodyTxt.replace(/\*\*(.+?)\*\*/g, "$1"), "utf8"))].join("\r\n");
+      const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#111">${htmlEsc(bodyTxt).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>').replace(/\r?\n/g, "<br>")}</div>`;
+      const htmlPart = ["Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(Buffer.from(html, "utf8"))].join("\r\n");
+      const ab = "pga" + crypto.randomBytes(12).toString("hex");
+      const textPart = [`Content-Type: multipart/alternative; boundary="${ab}"`, "", `--${ab}\r\n${plainPart}`, `--${ab}\r\n${htmlPart}`, `--${ab}--`, ""].join("\r\n");
       let mime;
       const atts = Array.isArray(a.attachments) ? a.attachments : [];
       if (!atts.length) mime = [...head, textPart].join("\r\n");
