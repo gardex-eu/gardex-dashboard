@@ -128,8 +128,9 @@ function create({ store, auth, Auth, readBody, send, fail }) {
     const prev = getS("google_email");
     setS("google_refresh", refresh); setS("google_email", email);
     tok = { access: "", exp: 0 };
-    // drugi Google nalog = drugi Drive: zaboravi zapamćene foldere
-    if (prev && email && prev !== email) {
+    // Novi ili drugi Google nalog: zaboravi zapamćene foldere (bili su na Drive-u sa claude.ai).
+    // Dashboard ih sam ponovo pronađe po imenu ili napravi na ovom Drive-u.
+    if (!prev || prev !== email) {
       try { if (store.get("meta", "counters")) store.write([{ op: "update", path: "meta/counters", data: { driveFolders: {} } }], "google"); } catch (_) {}
     }
     return email;
