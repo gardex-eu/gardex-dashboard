@@ -287,7 +287,8 @@ function create({ store, auth, Auth, readBody, send, fail }) {
       if (m === "POST" && p === "/api/pg/ai") {
         if (!can(user, "r")) return fail(res, 403, "permission_denied", "Nemaš pristup");
         const b = await readBody(req, 30 * 1024 * 1024);
-        return send(res, 200, await ai(user, b));
+        try { return send(res, 200, await ai(user, b)); }
+        catch (e) { console.error("AI greška:", e.code || "", e.message); throw e; }
       }
       if (m === "GET" && p === "/api/pg/mcp/tools") return send(res, 200, listTools());
       if (m === "POST" && p === "/api/pg/mcp/call") {

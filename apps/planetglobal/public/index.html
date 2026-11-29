@@ -308,7 +308,7 @@ async function extract(file, kind, vehicleId, extra = {}) {
     openForm(o, kind, true);
   } catch (e) {
     if (e?.code === 'cancelled') return;
-    const msg = {not_granted: 'Dozvola za Claude nije data.', rate_limited: 'Previše zahteva, pokušajte za minut.', no_images: 'Slike ne mogu da se pošalju u ovom prikazu. Pošaljite PDF.', invalid_json: 'Nalog nije pročitan kako treba. Pokušajte ponovo ili unesite ručno.', image_rejected: 'Slika nije prihvaćena (format ili veličina).'}[e?.code] || 'Čitanje nije uspelo. Možete uneti ručno.';
+    const msg = {not_granted: 'Dozvola za Claude nije data.', rate_limited: 'Previše zahteva, pokušajte za minut.', no_images: 'Slike ne mogu da se pošalju u ovom prikazu. Pošaljite PDF.', invalid_json: 'Nalog nije pročitan kako treba. Pokušajte ponovo ili unesite ručno.', image_rejected: 'Slika nije prihvaćena (format ili veličina).'}[e?.code] || ('Čitanje nije uspelo' + (e?.message ? ' (' + String(e.message).slice(0, 200) + ')' : '') + '. Možete uneti ručno.');
     showOv(`<div class="mh"><h2>Nalog nije pročitan</h2></div><p>${esc(msg)}</p><div class="act"><button id="c">Zatvori</button><button class="pri" id="m">Unesi ručno</button></div>`);
     $('#c').onclick = hideOv; $('#m').onclick = () => openForm(blank(kind, vehicleId), kind, true);
   }
