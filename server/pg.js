@@ -445,11 +445,13 @@ function create({ store, auth, Auth, readBody, send, fail }) {
     return r.docs[0] ? { ...r.docs[0].data, id: r.docs[0].id, _v: r.docs[0].version } : null;
   }
   const cityOf = st => { if (!st) return ""; return String(st.city || st.text || "").split("\n")[0].slice(0, 60); };
+  // prevoznik nikad ne vidi ko nam je dao nalog
+  function hideClientText(j, t) { t = String(t || ""); for (const w of [j.client?.name, j.orderNo, j.client?.vat, j.client?.email].filter(x => x && String(x).length >= 3)) t = t.split(String(w)).join(""); const f = String(j.client?.name || "").toLowerCase().split(/[\s,.-]+/)[0]; if (f && f.length >= 4 && !/^(the|transport|logistik|logistics|spedition|gmbh)$/.test(f)) t = t.replace(new RegExp("\\b" + f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "ig"), ""); return t.replace(/timocom\s*(id)?\s*:?\s*\d+/ig, "").replace(/\s{2,}/g, " ").trim(); }
   function publicView(j) {
     const t = j.track || {};
     return { no: j.no || "", ref: j.no || "", carrier: j.carrier?.name || "", truck: j.carrier?.truck || "",
       from: { city: cityOf(j.from), date: j.from?.date || "", time: j.from?.time || "" }, to: { city: cityOf(j.to), date: j.to?.date || "", time: j.to?.time || "" },
-      goods: j.sellGoods || j.goods || "", loadedAt: t.loadedAt || "", deliveredAt: t.deliveredAt || "",
+      goods: hideClientText(j, j.sellGoods || j.goods || ""), loadedAt: t.loadedAt || "", deliveredAt: t.deliveredAt || "",
       cmr: (t.cmr || []).map(f => ({ name: f.name, at: f.at })), invoice: (t.invoice || []).map(f => ({ name: f.name, at: f.at })) };
   }
   const ST_NEXT = { loaded: "utovareno", delivered: "istovareno" };
