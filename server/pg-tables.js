@@ -106,11 +106,11 @@ function sheetFlota(d, month) {
 }
 
 function sheetLog(d, month) {
-  const H = ["Naš br.", "Datum naloga", "Kg", "Cena € (klijent)", "Utovar", "Istovar", "Nalogodavac", "Referenca naloga", "Naš račun br.", "Naplaćeno", "Prodato kome", "Prodajna cena €", "Profit €", "Dokumenti primljeni", "Odobreno / knjiženo", "Rok plaćanja", "Platili prevozniku"];
-  const n = H.length, rows = titleRows(`PLANET GLOBAL · Logistika · ${mon(month)}`, "Jedan red = jedan posao. Profit = cena − prodajna cena. Rok = odobreno + rok prevoznika (45 dana). Crveno: rok je prošao, a prevoznik nije plaćen. Žuto: do roka 5 dana ili manje.", n);
-  const merges = [`A1:Q1`, `A2:Q2`];
+  const H = ["Naš br.", "Datum naloga", "Kg", "Cena € (klijent)", "Utovar", "Istovar", "Nalogodavac", "Referenca naloga", "Naš račun br.", "Naplaćeno", "Prodato kome", "Prodajna cena €", "Profit €", "CUT €", "Dokumenti primljeni", "Odobreno / knjiženo", "Rok plaćanja", "Platili prevozniku"];
+  const n = H.length, rows = titleRows(`PLANET GLOBAL · Logistika · ${mon(month)}`, "Jedan red = jedan posao. Profit = cena − prodajna cena. CUT = plaćamo onome ko je dao turu, odbija se od profita. Rok = odobreno + rok prevoznika (45 dana). Crveno: rok je prošao, a prevoznik nije plaćen. Žuto: do roka 5 dana ili manje.", n);
+  const merges = [`A1:R1`, `A2:R2`];
   rows.push({ h: 32, cells: H.map(v => ({ v, s: S.head })) });
-  let kg = 0, eur = 0, sell = 0, prof = 0, owed = 0, weOwe = 0;
+  let cut = 0, kg = 0, eur = 0, sell = 0, prof = 0, owed = 0, weOwe = 0;
   d.jobs.forEach((j, i) => {
     const { due, st } = logStatus(j, d.today);
     const bg = st === "late" ? REDROW : st === "soon" ? YEL : i % 2 ? CREAM : null;
@@ -123,16 +123,16 @@ function sheetLog(d, month) {
       { v: j.client?.name || "", s: cellS(bg, { blue: !st, ...o }) }, { v: j.orderNo || "", s: cellS(bg, { blue: !st, ...o }) },
       { v: j.invoiceNo || "", s: cellS(inBg, { blue: !st, ...o }) }, st ? { v: j.clientPaid ? "DA" : "NE", s: cellS(bg, { c: 1, ...o }) } : yn(!!j.clientPaid),
       { v: j.carrier?.name || "", s: cellS(inBg, { blue: !st, ...o }) }, { v: N(j.sellPrice) || null, s: cellS(inBg, { blue: !st, fmt: EUR, ...o }) },
-      { v: p, s: cellS(bg, { b: 1, fmt: EUR, ...o }) }, { v: j.carrierDocsAt || "", date: true, s: { ...cellS(bg, { blue: !st, c: 1, ...o }), numFmt: "date" } },
+      { v: p, s: cellS(bg, { b: 1, fmt: EUR, ...o }) }, { v: N(j.cut) || null, s: cellS(inBg, { blue: !st, fmt: EUR, ...o }) }, { v: j.carrierDocsAt || "", date: true, s: { ...cellS(bg, { blue: !st, c: 1, ...o }), numFmt: "date" } },
       { v: j.carrierDocsOk || "", date: true, s: { ...cellS(inBg, { blue: !st, c: 1, ...o }), numFmt: "date" } }, { v: due, date: true, s: { ...cellS(bg, { b: 1, c: 1, ...o }), numFmt: "date" } },
       st ? { v: j.carrierPaid ? "DA" : "NE", s: cellS(bg, { c: 1, ...o }) } : yn(!!j.carrierPaid)] });
-    kg += N(j.weightKg); eur += N(j.price); sell += N(j.sellPrice); prof += p || 0;
+    kg += N(j.weightKg); eur += N(j.price); sell += N(j.sellPrice); prof += p || 0; cut += N(j.cut);
     if (!j.clientPaid) owed += N(j.price); if (!j.carrierPaid) weOwe += N(j.sellPrice);
   });
   if (!d.jobs.length) rows.push({ cells: [{ v: "Nema poslova u ovom mesecu.", s: S.note }] });
   rows.push({ cells: [] });
-  rows.push({ h: 20, cells: [{ v: "UKUPNO MESEC", s: S.tot() }, { s: S.tot() }, { v: kg, s: S.tot(KG) }, { v: eur, s: S.tot(EUR) }, { s: S.tot() }, { s: S.tot() }, { v: `Klijenti duguju: ${Math.round(owed).toLocaleString("de-DE")} €`, s: S.tot() }, ...Array(4).fill({ s: S.tot() }), { v: sell, s: S.tot(EUR) }, { v: prof, s: S.tot(EUR) }, { v: `Mi dugujemo: ${Math.round(weOwe).toLocaleString("de-DE")} €`, s: S.tot() }, ...Array(3).fill({ s: S.tot() })] });
-  return { name: "Logistika", widths: [13, 12, 8, 11, 10, 10, 26, 15, 13, 10, 26, 11, 10, 12, 12, 13, 11], rows, merges, freezeRow: 3 };
+  rows.push({ h: 20, cells: [{ v: "UKUPNO MESEC", s: S.tot() }, { s: S.tot() }, { v: kg, s: S.tot(KG) }, { v: eur, s: S.tot(EUR) }, { s: S.tot() }, { s: S.tot() }, { v: `Klijenti duguju: ${Math.round(owed).toLocaleString("de-DE")} €`, s: S.tot() }, ...Array(4).fill({ s: S.tot() }), { v: sell, s: S.tot(EUR) }, { v: prof, s: S.tot(EUR) }, { v: cut, s: S.tot(EUR) }, { v: `Posle CUT: ${Math.round(prof - cut).toLocaleString("de-DE")} € · Mi dugujemo: ${Math.round(weOwe).toLocaleString("de-DE")} €`, s: S.tot() }, ...Array(3).fill({ s: S.tot() })] });
+  return { name: "Logistika", widths: [13, 12, 8, 11, 10, 10, 26, 15, 13, 10, 26, 11, 10, 10, 12, 12, 13, 11], rows, merges, freezeRow: 3 };
 }
 
 function sheetZarada(d, month) {
