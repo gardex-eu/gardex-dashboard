@@ -330,7 +330,8 @@ const LBL_PRE = String.raw`^\s*(?:\d+\s*[.)]?\s*)?(?:(?:first|second|third|1st|2
 const STOP_LBL = new RegExp(LBL_PRE + String.raw`(?:(?:be|ent)?ladestelle|abholstelle|lieferstelle|(?:be|ent)?ladeadresse|lieferadresse|abholadresse|ladeort|entladeort|utovar|istovar|mesto\s+(?:utovara|istovara)|nakladanje|razkladanje|natovarjanje|raztovarjanje|absender|empfänger|empfaenger|pošiljatelj|primatelj)` + LBL_NO + String.raw`(?:[:\-–]+|$|(?=\s+\S))`, 'i');
 const STOP_LBL_EN = new RegExp(LBL_PRE + String.raw`(?:(?:un)?loading|pick-?up|delivery|collection|shipper|consignee)(?:\s+(?:place|point|address|site|stop))?` + String.raw`(?:\.?\s*(?:nr\.?|no\.?)?\s*\d+\s*(?:[:\-–]+\s*)?|\s*[:\-–]+|\s*$)`, 'i');
 const cleanStop = v => { let t = String(v || '').trim(); for (let i = 0; i < 3; i++) { const r = STOP_LBL.test(t) ? STOP_LBL : STOP_LBL_EN.test(t) ? STOP_LBL_EN : null; if (!r) break; t = t.replace(r, '').replace(/^[\s.:)\-–#/]+/, '').trim(); } return t; };
-function stopText(s) { return [cleanStop(s.company), cleanStop(s.street), [s.country, s.zip].filter(Boolean).join('-') + ' ' + (s.city || '')].map(x => (x || '').trim()).filter(Boolean).join('\n'); }
+// datum (i vreme) po stajalištu samo kad ima više utovara/istovara
+function stopText(s, multi) { return [cleanStop(s.company), cleanStop(s.street), [s.country, s.zip].filter(Boolean).join('-') + ' ' + (s.city || ''), multi ? [fd(s.date), s.time].filter(Boolean).join(' ') : ''].map(x => (x || '').trim()).filter(Boolean).join('\n'); }
 function stopCity(s) { return s ? [s.country, s.zip, s.city].filter(Boolean).join(' ') : ''; }
 function stopCode(s) { return s && s.country && s.zip ? String(s.country).toUpperCase().slice(0, 2) + '-' + String(s.zip).replace(/\s+/g, '') : ''; }
 // "SI 1420 Trbovlje" → "SI-1420" (ako kod nije upisan)
@@ -340,8 +341,8 @@ function fromAI(x, fileName) {
   const o = {
     client: {name: x.client?.name || '', address: x.client?.address || '', vat: x.client?.vat || '', email: x.client?.email || '', contact: [x.client?.contact, x.client?.phone].filter(Boolean).join(', ')},
     orderNo: x.orderNo || '', orderDate: x.orderDate || today(),
-    from: {city: stopCity(L[0]), code: stopCode(L[0]), text: L.map(stopText).join('\n\n'), date: L[0]?.date || '', time: L[0]?.time || '', ref: L.map(s => s.ref).filter(Boolean).join(', ')},
-    to: {city: stopCity(U.at(-1)), code: stopCode(U.at(-1)), text: U.map(stopText).join('\n\n'), date: U.at(-1)?.date || '', time: U.at(-1)?.time || '', ref: U.map(s => s.ref).filter(Boolean).join(', ')},
+    from: {city: stopCity(L[0]), code: stopCode(L[0]), text: L.map(s => stopText(s, L.length > 1)).join('\n\n'), date: L[0]?.date || '', time: L[0]?.time || '', ref: L.map(s => s.ref).filter(Boolean).join(', ')},
+    to: {city: stopCity(U.at(-1)), code: stopCode(U.at(-1)), text: U.map(s => stopText(s, U.length > 1)).join('\n\n'), date: U.at(-1)?.date || '', time: U.at(-1)?.time || '', ref: U.map(s => s.ref).filter(Boolean).join(', ')},
     goods: x.goods || '', weightKg: x.weightKg || '', pallets: x.pallets || '', price: x.priceEur || '', payDays: x.paymentDays || '',
     km: x.km || '', kmRoute: x.kmRoute || '', kmSource: x.km ? 'AI procena' : '', notes: [x.paymentTerms, x.notes].filter(Boolean).join(' · '), file: fileName, stops: L.length + U.length, questions: Array.isArray(x.questions) ? x.questions.filter(q => typeof q === 'string' && q.trim()).slice(0, 5) : []
   };
