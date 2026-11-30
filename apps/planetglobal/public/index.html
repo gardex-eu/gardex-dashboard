@@ -1444,6 +1444,13 @@ async function makePdf(o) {
       if (i) pdf.addPage();
       let w = 210, h = c.height * w / c.width; if (h > 297) { w = w * 297 / h; h = 297; }
       pdf.addImage(c.toDataURL('image/jpeg', .8), 'JPEG', (210 - w) / 2, 0, w, h);
+      // slika nema klikabilne linkove – dodaj link-oblasti preko teksta linka i QR koda
+      const R = el.getBoundingClientRect(), k = w / R.width, x0 = (210 - w) / 2;
+      el.querySelectorAll('a[href^="http"], .track img').forEach(a => {
+        const url = a.href || a.closest('.track')?.querySelector('a[href]')?.href; if (!url) return;
+        const r = a.getBoundingClientRect(); if (!r.width || !r.height) return;
+        pdf.link(x0 + (r.left - R.left) * k, (r.top - R.top) * k, r.width * k, r.height * k, {url});
+      });
     }
   } finally { host.innerHTML = ''; }
   return pdf.output('blob');
