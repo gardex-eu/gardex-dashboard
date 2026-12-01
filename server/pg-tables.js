@@ -19,7 +19,7 @@ const COSTS = [["plata", "Plata"], ["doprinosi", "Doprinosi"], ["amortizacija", 
 
 function logStatus(j, today) {
   const ok = j.carrierDocsOk || "";
-  const due = j.carrierDue || (ok ? addDays(ok, N(j.sellDays) || 45) : "");
+  const due = ok ? addDays(ok, 45) : j.carrierDue || ""; // uvek 45 dana od potvrde dokumenata
   let st = "";
   if (due && !j.carrierPaid) { if (due < today) st = "late"; else if (addDays(today, 5) >= due) st = "soon"; }
   return { due, st };

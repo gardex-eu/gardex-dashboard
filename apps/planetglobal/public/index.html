@@ -582,7 +582,8 @@ function payAlerts() {
   return `<div class="paybar ${late ? 'late' : ''}"><div class="ph"><b>🔔 Plaćanje prevoznicima · ${list.length} ${list.length === 1 ? 'račun' : 'računa'} · ${eur(sum)}${late ? ` · ${late} kasni` : ''}</b><button id="payhide" title="Sakrij do sledeće promene">Sakrij</button></div>
   <ul>${list.map(({j, due}) => `<li class="${due < t ? 'late' : due === t ? 'today' : ''}"><a href="#posao-${esc(j.id)}"><b>${esc(j.no)}</b> · ${esc(j.carrier?.name || 'prevoznik')}</a><span>${eur(j.sellPrice)}</span><span>rok ${esc(fd(due))} · <b>${days(due)}</b></span><button class="mini" data-cpaid="${esc(j.id)}">Plaćeno ✓</button></li>`).join('')}</ul></div>`;
 }
-function logDue(j) { const ok = j.carrierDocsOk || ''; const due = j.carrierDue || (ok ? addDays(ok, N(j.sellDays) || 45) : ''); let st = ''; if (due && !j.carrierPaid) { if (due < today()) st = 'late'; else if (addDays(today(), 5) >= due) st = 'soon'; } return {due, st}; }
+const PAY_DAYS = 45; // prevozniku uvek 45 dana od potvrde dokumenata
+function logDue(j) { const ok = j.carrierDocsOk || ''; const due = ok ? addDays(ok, PAY_DAYS) : j.carrierDue || ''; let st = ''; if (due && !j.carrierPaid) { if (due < today()) st = 'late'; else if (addDays(today(), 5) >= due) st = 'soon'; } return {due, st}; }
 function logGrid(list) {
   const cols = ['Naš br.', 'Datum naloga', 'Kg', 'Cena € (klijent)', 'Utovar', 'Istovar', 'Nalogodavac', 'Referenca naloga', 'Naš račun br.', 'Naplaćeno', 'Prodato kome', 'Prodajna cena €', 'Profit €', 'CUT €', 'Dokumenti primljeni', 'Odobreno · račun knjižen', 'Rok plaćanja', 'Platili prevozniku', 'Status', null];
   if (!list.length) return '<div class="empty">Nema poslova u ovom mesecu.</div>';
@@ -655,12 +656,12 @@ function bindGrids(app) {
     if (field === 'paid' && val && !x.paidAt) x.paidAt = today();
     if (field === 'clientPaid' && val && !x.clientPaidAt) x.clientPaidAt = today();
     if (field === 'carrierPaid' && val && !x.carrierPaidAt) x.carrierPaidAt = today();
-    if (field === 'carrierDocsOk') { if (val) { x.carrierInvoiceBooked = x.carrierInvoiceBooked || val; x.carrierDue = addDays(val, N(x.sellDays) || 45); } else { delete x.carrierDue; delete x.carrierInvoiceBooked; } }
+    if (field === 'carrierDocsOk') { if (val) { x.carrierInvoiceBooked = x.carrierInvoiceBooked || val; x.carrierDue = addDays(val, PAY_DAYS); } else { delete x.carrierDue; delete x.carrierInvoiceBooked; } }
     await put(col, x);
   });
   app.querySelectorAll('[data-ed],[data-docok],[data-ivj],[data-ivok],[data-rep]').forEach(el => el.addEventListener('click', e => e.stopPropagation()));
   app.querySelectorAll('[data-tlink]').forEach(b => b.onclick = async e => { e.stopPropagation(); try { await navigator.clipboard.writeText(b.dataset.tlink); toast('Link za prevoznika je kopiran.'); } catch (er) { prompt('Link za prevoznika:', b.dataset.tlink); } });
-  app.querySelectorAll('[data-docok]').forEach(b => b.onclick = async e => { e.stopPropagation(); const j = S.jobs.find(x => x.id === b.dataset.docok); if (!j) return; const x = clone(j); x.carrierDocsOk = today(); x.carrierInvoiceBooked = today(); x.carrierDue = addDays(today(), N(j.sellDays) || 45); await put('jobs', x); toast('Dokumenti OK, račun knjižen. Rok plaćanja prevozniku: ' + fd(x.carrierDue) + '.'); });
+  app.querySelectorAll('[data-docok]').forEach(b => b.onclick = async e => { e.stopPropagation(); const j = S.jobs.find(x => x.id === b.dataset.docok); if (!j) return; const x = clone(j); x.carrierDocsOk = today(); x.carrierInvoiceBooked = today(); x.carrierDue = addDays(today(), PAY_DAYS); await put('jobs', x); toast('Dokumenti OK, račun knjižen. Rok plaćanja prevozniku: ' + fd(x.carrierDue) + '.'); });
   app.querySelectorAll('[data-ivok]').forEach(b => b.onclick = async () => {
     const d = S.invdocs.find(x => x.id === b.dataset.ivok), jid = app.querySelector(`[data-ivj="${b.dataset.ivok}"]`).value; if (!d || !jid) return toast('Izaberite posao.');
     const j = S.jobs.find(x => x.id === jid); const x = clone(j); x.carrierDocsAt = x.carrierDocsAt || d.at || today(); x.carrierDocsUrl = d.folderUrl || x.carrierDocsUrl; await put('jobs', x);
@@ -767,7 +768,7 @@ function hideClient(j) {
 }
 function docHTML(j) {
   const H = hideClient(j);
-  const c = j.carrier || {}, d = N(j.sellDays) || 45;
+  const c = j.carrier || {}, d = PAY_DAYS;
   const kv = rows => `<div class="kv">${rows.map(([k, v]) => `<i>${k}</i><span>${esc(v || '—')}</span>`).join('')}</div>`;
   const when = p => [fd(p?.date), p?.time].filter(Boolean).join(' · ') || 'by arrangement';
   const band = `<div class="band"><img src="${LOGO_D}" alt="PLANET GLOBAL"><div class="co"><b>PLANET GLOBAL Transport in logistika d.o.o.</b><br>Lucan 38, 6320 Portorož, Slovenia · VAT ID SI88863425<br>Tel. +386 70 990-111 · planetglobaltransport@gmail.com</div></div>`;
@@ -797,7 +798,7 @@ function docHTML(j) {
   </div>${foot(2)}</div>`;
 }
 const JF = [
-  ['h', 'Prevoznik kome prodajemo'], ['carrier.name', 'Firma prevoznika'], ['carrier.email', 'Email prevoznika'], ['carrier.address', 'Adresa', 'w'], ['carrier.contact', 'Kontakt osoba'], ['carrier.truck', 'Tablice kamiona'], ['carrier.other', 'Drugo'], ['sellPrice', 'Cena prevozniku € (neto)', 'number'], ['sellDays', 'Rok plaćanja prevozniku (dana)', 'number'], ['skonto', 'Skonto'],
+  ['h', 'Prevoznik kome prodajemo'], ['carrier.name', 'Firma prevoznika'], ['carrier.email', 'Email prevoznika'], ['carrier.address', 'Adresa', 'w'], ['carrier.contact', 'Kontakt osoba'], ['carrier.truck', 'Tablice kamiona'], ['carrier.other', 'Drugo'], ['sellPrice', 'Cena prevozniku € (neto)', 'number'], ['skonto', 'Skonto'],
   ['h', 'CUT (onome ko je dao turu)'], ['cut', 'CUT € (odbija se od profita)', 'number'], ['cutTo', 'CUT kome (ime / firma)'],
   ['h', 'Prodajni nalog'], ['no', 'Naš broj naloga'], ['sellDate', 'Datum naloga', 'date'], ['issuedBy', 'Nalog izdao'], ['timocom', 'TIMOCOM br.'], ['sellGoods', 'Opis robe', 'w'],
   ['from.text', 'Utovar: adresa(e)', 'area'], ['to.text', 'Istovar: adresa(e)', 'area'], ['from.date', 'Datum utovara', 'date'], ['to.date', 'Datum istovara', 'date'], ['from.time', 'Vreme utovara'], ['to.time', 'Vreme istovara'], ['from.contact', 'Kontakt utovar'], ['to.contact', 'Kontakt istovar'], ['from.ref', 'Referenca utovar'], ['to.ref', 'Referenca istovar'], ['customs', 'Carinjenje', 'w'], ['remarks', 'Opombe / remarks (prazno = standardni tekst)', 'area w'],
