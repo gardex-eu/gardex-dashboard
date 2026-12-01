@@ -1745,21 +1745,18 @@ Reply only {"tripId":"id from the list or empty","confidence":"high|medium|low",
 /* ---------- ask carriers for status ---------- */
 const canAsk = j => j.carrier?.email && mailOk(j.carrier.email) && !['uzeto', 'pod', 'zatvoreno'].includes(stOf(j));
 function askText(j) {
-  const c = j.carrier || {};
-  return {subject: `Status – transportni nalog / transport order ${j.no}${j.from?.city || j.to?.city ? ` (${j.from?.city || ''} → ${j.to?.city || ''})` : ''}`,
-    body: `Pozdravljeni / Hello / Guten Tag${c.contact ? ' ' + c.contact : ''},
+  const c = j.carrier || {}, route = `${j.from?.city || ''} → ${j.to?.city || ''}`;
+  return {subject: `Status – transport order ${j.no}${j.from?.city || j.to?.city ? ` (${route})` : ''}`,
+    body: `Hello${c.contact ? ' ' + c.contact : ''},
 
-prosimo za trenutni status prevoza po nalogu ${j.no} (${j.from?.city || ''} → ${j.to?.city || ''}${j.from?.date ? ', nalaganje ' + fd(j.from.date) : ''}${c.truck ? ', vozilo ' + c.truck : ''}):
-– kje je vozilo zdaj in kakšen je ETA za razklad?
-– je blago naloženo / razloženo?
-– po razkladu prosimo POD / CMR v prilogi.
+please send us the current status of transport order ${j.no} (${route}${j.from?.date ? ', loading ' + fd(j.from.date) : ''}${c.truck ? ', truck ' + c.truck : ''}):
+– Where is the truck now and what is the ETA at unloading?
+– Is the cargo loaded / unloaded?
+– After delivery, please attach the signed POD / CMR.
 
-Please send us the current status of transport order ${j.no}: where is the truck now, ETA at unloading, loaded / unloaded? After delivery please attach the signed POD / CMR.
-Bitte teilen Sie uns den aktuellen Status mit (Standort, ETA, beladen / entladen) und senden Sie nach Zustellung den unterschriebenen POD / CMR.
+Please reply to this email.
 
-Prosimo, odgovorite na ta email. / Please reply to this email.
-
-Lep pozdrav / Best regards,
+Best regards,
 ${j.issuedBy || 'Dusan Renovčević'}
 PLANET GLOBAL d.o.o. · planetglobal.dispo@gmail.com`};
 }
