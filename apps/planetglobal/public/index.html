@@ -1658,7 +1658,7 @@ async function mxInvoice(col, id, d) {
   if (!custId) {
     st('Kupca nema, registrujem ga…');
     const m = d.addr.match(/(\d{4,5})\s+([^,]+)/);
-    const cc = (d.vat.match(/^[A-Z]{2}/i)?.[0] || 'SI').toUpperCase().replace('EL', 'GR');
+    const cc = (d.vat.match(/^[A-Z]{2}/i)?.[0] || d.addr.match(/\b([A-Z]{2})[-\s]\d{4,5}\b/)?.[1] || (/deutschland|germany|\bDE\b/i.test(d.addr) ? 'DE' : /österreich|austria/i.test(d.addr) ? 'AT' : /italia|italy/i.test(d.addr) ? 'IT' : /hrvatska|croatia/i.test(d.addr) ? 'HR' : 'SI')).toUpperCase().replace('EL', 'GR');
     const r = await mxCall('mx_create_customer', {Name: d.name, Address: d.addr.split(',')[0] || d.addr, PostalCode: m?.[1] || '', City: m?.[2]?.trim() || '', CountryCode: cc, VATNumber: d.vat, Email: d.email}, true);
     custId = deepFind(r, ['CustomerId', 'customerId', 'ID', 'id']);
     if (!custId) throw {code: 'tool_error', message: 'kupac nije registrovan'};

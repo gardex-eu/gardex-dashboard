@@ -116,13 +116,16 @@ function createMinimax() {
     },
     async mx_create_invoice(a) {
       const cust = await call("GET", await O("customers/" + a.CustomerId));
+      let cName = cust.CountryName || "";
+      if (!cName && cust.Country?.ID) { try { const c = await call("GET", await O("countries/" + cust.Country.ID)); cName = c.Name || c.Description || c.Code || ""; } catch (_) {} }
+      if (!cName) cName = cust.Country?.Name || "";
       const [vat, it, tpl, pm, cur] = await Promise.all([vatRate(Number(a.VatRatePercent) || 0, a.Note), item(), templates(), payMethod(), currency(a.Currency || "EUR")]);
       const rowsIn = (a.Rows || []).map((r, i) => ({ RowNumber: i + 1, Item: { ID: it.id }, ItemName: String(r.Name || "Prevoz").slice(0, 250), Description: String(r.Name || ""), Quantity: Number(r.Quantity) || 1, UnitOfMeasurement: it.unit, Price: Number(r.Price) || 0, VatRate: { ID: vat.id }, VATPercent: vat.percent }));
       const total = rowsIn.reduce((s, r) => s + r.Price * r.Quantity, 0) * (1 + vat.percent / 100);
       const body = {
         InvoiceType: "R", Customer: { ID: Number(a.CustomerId) || a.CustomerId }, Currency: { ID: cur },
         DateIssued: day(a.DateIssued), DateTransaction: day(a.DateTransaction || a.DateIssued), DateTransactionFrom: day(a.DateTransaction || a.DateIssued), DateDue: day(a.DateDue || a.DateIssued),
-        AddresseeName: cust.Name, AddresseeAddress: cust.Address, AddresseePostalCode: cust.PostalCode, AddresseeCity: cust.City, AddresseeCountry: { ID: cust.Country?.ID },
+        AddresseeName: cust.Name, AddresseeAddress: cust.Address, AddresseePostalCode: cust.PostalCode, AddresseeCity: cust.City, AddresseeCountry: { ID: cust.Country?.ID }, AddresseeCountryName: cName,
         IssuedInvoiceReportTemplate: { ID: tpl.ir }, ...(tpl.dn ? { DeliveryNoteReportTemplate: { ID: tpl.dn } } : {}),
         PricesOnInvoice: "N", RecurringInvoice: "N", Notes: a.Note || "", IssuedInvoiceRows: rowsIn,
         ...(pm ? { IssuedInvoicePaymentMethods: [{ PaymentMethod: { ID: pm }, Amount: Math.round(total * 100) / 100, AlreadyPaid: "N" }] } : {}),
