@@ -1645,13 +1645,13 @@ function openInvoice(col, id) {
   const read = () => { if (!$('#iv-net')) return; Object.assign(d, {name: $('#iv-name').value.trim(), vat: $('#iv-vat').value.trim(), email: $('#iv-mail').value.trim(), addr: $('#iv-addr').value.trim(), line: $('#iv-line').value, net: N($('#iv-net').value), dateIssued: $('#iv-di').value, dateTrans: $('#iv-dt').value, payDays: N($('#iv-pd').value)}); };
   draw(); read();
 }
-const mxErr = e => e?.code === 'tool_error' ? 'Minimax je odbio: ' + String(e.message || '').slice(0, 200) : ['server_not_connected', 'not_in_manifest', 'needs_reauth'].includes(e?.code) ? 'AnythingMCP nije povezan ili nije odobren za ovu stranu.' : e?.code === 'mx_setup' ? e.message : 'Minimax greška (' + (e?.code || e?.message || '?') + '). Ništa nije izdato ako se račun ne vidi u Minimaxu.';
+const mxErr = e => e?.code === 'tool_error' ? 'Minimax je odbio: ' + String(e.message || '').slice(0, 200) : ['server_not_connected', 'not_in_manifest', 'needs_reauth'].includes(e?.code) ? 'Minimax nije povezan na serveru.' : e?.code === 'mx_setup' ? e.message : 'Minimax greška (' + (e?.code || e?.message || '?') + '). Ništa nije izdato ako se račun ne vidi u Minimaxu.';
 async function mxInvoice(col, id, d) {
   const st = t => $('#ivst') && ($('#ivst').innerHTML = '<span class="spin"></span>' + esc(t));
   st('Tražim kupca u Minimaxu…');
   let cust;
   try { cust = await mxCall('mx_find_customer', {search: d.vat || d.name}, false); }
-  catch (e) { if (e?.code === 'tool_error' && /not found|unknown tool|no tool/i.test(e.message || '')) throw {code: 'mx_setup', message: 'Minimax za PLANET GLOBAL još nije podešen u AnythingMCP (fale alati za kupce i račune). Do tada upišite račun ručno ispod.'}; throw e; }
+  catch (e) { if (e?.code === 'tool_error' && /not found|unknown tool|no tool/i.test(e.message || '')) throw {code: 'mx_setup', message: 'Minimax za PLANET GLOBAL još nije povezan na serveru. Do tada upišite račun ručno ispod.'}; throw e; }
   let custId = deepFind(cust, ['CustomerId', 'customerId', 'ID', 'id']);
   if (!custId) {
     st('Kupca nema, registrujem ga…');

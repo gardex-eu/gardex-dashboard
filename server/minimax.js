@@ -1,0 +1,162 @@
+// Minimax (moj.minimax.si) direktno preko njihovog API-ja – bez AnythingMCP-a.
+// Podešavanje u .env.pg (nikad u kodu ni u četu):
+//   MX_CLIENT_ID, MX_CLIENT_SECRET  – "Identifikacijska koda" i "Geslo" iz mejla Minimaxa
+//   MX_USERNAME, MX_PASSWORD        – korisnik i lozinka za API (Minimax → Moj profil → nastavitve za API)
+//   neobavezno: MX_ORG_ID, MX_ITEM_CODE, MX_VAT_SI, MX_VAT_EU, MX_VAT_EX (šifre stopnje DDV), MX_BASE
+// Alati imaju ista imena kao ranije preko AnythingMCP-a: mx_find_customer, mx_create_customer, mx_create_invoice, mx_issue_invoice_pdf.
+"use strict";
+
+const BASE = (process.env.MX_BASE || "https://moj.minimax.si/SI").replace(/\/$/, "");
+const E = process.env;
+
+class MxErr extends Error { constructor(msg) { super(msg); this.code = "tool_error"; } }
+
+function createMinimax() {
+  const configured = !!(E.MX_CLIENT_ID && E.MX_CLIENT_SECRET && E.MX_USERNAME && E.MX_PASSWORD);
+  let tok = { v: "", exp: 0 }, org = E.MX_ORG_ID || "", cache = {};
+
+  async function token() {
+    if (tok.v && Date.now() < tok.exp) return tok.v;
+    const body = new URLSearchParams({ grant_type: "password", client_id: E.MX_CLIENT_ID, client_secret: E.MX_CLIENT_SECRET, username: E.MX_USERNAME, password: E.MX_PASSWORD, scope: "minimax.si" });
+    const r = await fetch(BASE + "/AUT/oauth20/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body, signal: AbortSignal.timeout(30000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.access_token) throw new MxErr("prijava u Minimax nije uspela (" + (j.error_description || j.error || "HTTP " + r.status) + "). Proverite MX_CLIENT_ID/SECRET i API korisnika.");
+    tok = { v: j.access_token, exp: Date.now() + Math.max(60, (j.expires_in || 3600) - 120) * 1000 };
+    return tok.v;
+  }
+
+  async function call(method, path, body, raw) {
+    const r = await fetch(BASE + "/API/api/" + path.replace(/^\//, ""), {
+      method, headers: { Authorization: "Bearer " + await token(), "Content-Type": "application/json", Accept: "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60000),
+    });
+    const text = await r.text(); let j = null; try { j = text ? JSON.parse(text) : null; } catch (_) {}
+    if (r.status === 401) tok = { v: "", exp: 0 };
+    if (!r.ok) {
+      const vm = j && (j.ValidationMessages || j.Data?.ValidationMessages);
+      const msg = (Array.isArray(vm) && vm.length ? vm.map(x => x.Message || x.message || JSON.stringify(x)).join("; ") : "") || j?.Message || j?.message || j?.Error || text.slice(0, 300) || "HTTP " + r.status;
+      throw new MxErr(msg + " [" + method + " " + path.split("?")[0] + "]");
+    }
+    return raw ? { j, headers: r.headers } : j;
+  }
+  const rows = j => (j && (j.Rows || j.rows)) || (Array.isArray(j) ? j : []);
+
+  async function orgId() {
+    if (org) return org;
+    const list = rows(await call("GET", "currentuser/orgs"));
+    if (!list.length) throw new MxErr("API korisnik nema pristup nijednoj organizaciji (Minimax → Moj profil → pravice za API).");
+    const pick = list.find(o => /planet/i.test(o.Organisation?.Name || o.Name || "")) || list[0];
+    org = String(pick.Organisation?.ID || pick.OrganisationId || pick.ID);
+    return org;
+  }
+  const O = async p => "orgs/" + await orgId() + "/" + p;
+  const once = async (k, fn) => cache[k] || (cache[k] = await fn().catch(e => { delete cache[k]; throw e; }));
+
+  const country = cc => once("c" + cc, async () => { const j = await call("GET", await O(`countries/code(${encodeURIComponent(cc)})`)); return j.CountryId || j.ID; });
+  const currency = cc => once("cur" + cc, async () => { const j = await call("GET", await O(`currencies/code(${encodeURIComponent(cc)})`)); return j.CurrencyId || j.ID; });
+
+  // stopnje DDV: iz .env (šifra) ali po procentu i nazivu
+  const vatList = () => once("vat", async () => rows(await call("GET", await O("vatrates?PageSize=100"))));
+  async function vatRate(percent, note) {
+    const list = await vatList();
+    const mode = percent > 0 ? "SI" : /reverse|obrnjen/i.test(note || "") ? "EU" : "EX";
+    const code = E["MX_VAT_" + mode];
+    const pct = v => Number(v.Percent ?? v.VatPercent ?? v.Rate ?? NaN);
+    const txt = v => [v.Code, v.Name, v.Description].filter(Boolean).join(" ");
+    let v = code ? list.find(x => String(x.Code).toUpperCase() === code.toUpperCase()) : null;
+    if (!v && mode === "SI") v = list.find(x => pct(x) === percent && /^S$/i.test(x.Code || "")) || list.find(x => pct(x) === percent);
+    if (!v && mode === "EU") v = list.find(x => pct(x) === 0 && /obrnjen|reverse|76\.?a|storitv.*eu|eu.*storitv/i.test(txt(x)));
+    if (!v && mode === "EX") v = list.find(x => pct(x) === 0 && /izvoz|izven|export|tretj|oprošč|oprosc/i.test(txt(x)));
+    if (!v) throw new MxErr(`ne nalazim stopnju DDV za ${mode === "SI" ? percent + " %" : mode === "EU" ? "0 % obrnjena obveznost (EU)" : "0 % izvoz"}. Upišite šifru u .env.pg kao MX_VAT_${mode}. Dostupne: ` + list.map(x => `${x.Code} (${pct(x)} %)`).join(", "));
+    return { id: v.VatRateId || v.ID, percent: pct(v) };
+  }
+
+  const item = () => once("item", async () => {
+    const q = E.MX_ITEM_CODE || "";
+    let list = rows(await call("GET", await O("items?PageSize=50" + (q ? "&SearchString=" + encodeURIComponent(q) : ""))));
+    let it = q ? list.find(x => String(x.Code) === q) || list[0] : list.find(x => /prevoz|transport/i.test((x.Name || "") + " " + (x.Code || ""))) || list.find(x => /^S$|storitev|service/i.test(x.ItemType || "")) || list[0];
+    if (!it) throw new MxErr("u Minimaxu nema nijednog artikla. Napravite artikal (storitev) npr. \"Prevoz\" pa pokušajte ponovo.");
+    return { id: it.ItemId || it.ID, unit: it.UnitOfMeasurement || "kos" };
+  });
+
+  const templates = () => once("tpl", async () => {
+    const list = rows(await call("GET", await O("report-templates?PageSize=100")));
+    const of = t => list.filter(x => String(x.DisplayType || "").toUpperCase() === t);
+    const pick = a => (a.find(x => /^D$/i.test(x.Default || "")) || a[0]);
+    const ir = pick(of("IR")), dn = pick(of("DO"));
+    if (!ir) throw new MxErr("nema predloška za ispis računa (report template IR) u Minimaxu.");
+    return { ir: ir.ReportTemplateId || ir.ID, dn: dn ? dn.ReportTemplateId || dn.ID : null };
+  });
+
+  const payMethod = () => once("pm", async () => {
+    const list = rows(await call("GET", await O("issuedinvoices/paymentmethods"))).filter(x => !/^N$/i.test(x.Usage || ""));
+    const p = list.find(x => /^D$/i.test(x.Default || "")) || list.find(x => /trr|transakc|nakazil|bank/i.test((x.Name || "") + (x.Type || ""))) || null;
+    return p ? p.PaymentMethodId || p.ID : null;
+  });
+
+  const day = d => (d ? String(d).slice(0, 10) : new Date().toISOString().slice(0, 10)) + "T00:00:00";
+
+  const tools = {
+    async mx_find_customer({ search }) {
+      const s = String(search || "").trim(); if (!s) return { CustomerId: null };
+      const list = rows(await call("GET", await O("customers?PageSize=20&SearchString=" + encodeURIComponent(s))));
+      const norm = v => String(v || "").replace(/[\s.-]/g, "").toUpperCase(), ns = norm(s);
+      const c = list.find(x => [x.VATIdentificationNumber, x.TaxNumber].some(v => v && (norm(v) === ns || norm(v).endsWith(ns.replace(/^[A-Z]{2}/, ""))))) || list.find(x => norm(x.Name) === ns) || (list.length === 1 ? list[0] : null);
+      return { CustomerId: c ? c.CustomerId || c.ID : null, Name: c?.Name || "" };
+    },
+    async mx_create_customer(a) {
+      const cc = String(a.CountryCode || "SI").toUpperCase(), vat = String(a.VATNumber || "").replace(/\s/g, "");
+      const body = { Name: a.Name, Address: a.Address || "-", PostalCode: a.PostalCode || "-", City: a.City || "-", Country: { ID: await country(cc) }, Currency: { ID: await currency("EUR") },
+        VATIdentificationNumber: vat, TaxNumber: vat.replace(/^[A-Z]{2}/i, ""), SubjectToVAT: vat ? "D" : "N", EInvoiceIssuing: "N" };
+      const r = await call("POST", await O("customers"), body, true);
+      const id = r.j?.CustomerId || r.j?.ID || (r.headers.get("location") || "").split("/").pop();
+      if (!id) throw new MxErr("kupac nije registrovan");
+      return { CustomerId: Number(id) || id };
+    },
+    async mx_create_invoice(a) {
+      const cust = await call("GET", await O("customers/" + a.CustomerId));
+      const [vat, it, tpl, pm, cur] = await Promise.all([vatRate(Number(a.VatRatePercent) || 0, a.Note), item(), templates(), payMethod(), currency(a.Currency || "EUR")]);
+      const rowsIn = (a.Rows || []).map((r, i) => ({ RowNumber: i + 1, Item: { ID: it.id }, ItemName: String(r.Name || "Prevoz").slice(0, 250), Description: String(r.Name || ""), Quantity: Number(r.Quantity) || 1, UnitOfMeasurement: it.unit, Price: Number(r.Price) || 0, VatRate: { ID: vat.id }, VATPercent: vat.percent }));
+      const total = rowsIn.reduce((s, r) => s + r.Price * r.Quantity, 0) * (1 + vat.percent / 100);
+      const body = {
+        InvoiceType: "R", Customer: { ID: Number(a.CustomerId) || a.CustomerId }, Currency: { ID: cur },
+        DateIssued: day(a.DateIssued), DateTransaction: day(a.DateTransaction || a.DateIssued), DateTransactionFrom: day(a.DateTransaction || a.DateIssued), DateDue: day(a.DateDue || a.DateIssued),
+        AddresseeName: cust.Name, AddresseeAddress: cust.Address, AddresseePostalCode: cust.PostalCode, AddresseeCity: cust.City, AddresseeCountry: { ID: cust.Country?.ID },
+        IssuedInvoiceReportTemplate: { ID: tpl.ir }, ...(tpl.dn ? { DeliveryNoteReportTemplate: { ID: tpl.dn } } : {}),
+        PricesOnInvoice: "N", RecurringInvoice: "N", Notes: a.Note || "", IssuedInvoiceRows: rowsIn,
+        ...(pm ? { IssuedInvoicePaymentMethods: [{ PaymentMethod: { ID: pm }, Amount: Math.round(total * 100) / 100, AlreadyPaid: "N" }] } : {}),
+      };
+      const r = await call("POST", await O("issuedinvoices"), body, true);
+      const id = r.j?.IssuedInvoiceId || (r.headers.get("location") || "").split("/").pop();
+      if (!id) throw new MxErr("račun nije napravljen");
+      const inv = await call("GET", await O("issuedinvoices/" + id));
+      return { IssuedInvoiceId: inv.IssuedInvoiceId || Number(id), RowVersion: inv.RowVersion };
+    },
+    async mx_issue_invoice_pdf({ InvoiceId, RowVersion }) {
+      let rv = RowVersion; if (!rv) rv = (await call("GET", await O("issuedinvoices/" + InvoiceId))).RowVersion;
+      const j = await call("PUT", await O(`issuedinvoices/${InvoiceId}/actions/issueAndGeneratepdf?rowVersion=${encodeURIComponent(rv)}`));
+      const inv = await call("GET", await O("issuedinvoices/" + InvoiceId)).catch(() => ({}));
+      return { InvoiceNumber: inv.InvoiceNumber || j?.Data?.InvoiceNumber || String(InvoiceId), PdfBase64: j?.Data?.AttachmentData || "", FileName: j?.Data?.AttachmentFileName || "" };
+    },
+  };
+
+  // provera veze (za administratora): šta je Minimax pronašao, bez ičega upisanog
+  async function test() {
+    const out = { ok: false };
+    try {
+      await token(); out.login = "ok";
+      const list = rows(await call("GET", "currentuser/orgs"));
+      out.orgs = list.map(o => ({ id: o.Organisation?.ID, name: o.Organisation?.Name }));
+      out.orgId = await orgId();
+      out.vatRates = (await vatList()).map(v => ({ code: v.Code, percent: v.Percent ?? v.VatPercent, name: v.Name || v.Description }));
+      for (const [k, f] of [["item", item], ["templates", templates], ["paymentMethod", payMethod]]) { try { out[k] = await f(); } catch (e) { out[k] = "GREŠKA: " + e.message; } }
+      for (const [k, p, n] of [["SI", 22, ""], ["EU", 0, "reverse"], ["EX", 0, "izvoz"]]) { try { out["vat" + k] = (await vatRate(p, n)).id; } catch (e) { out["vat" + k] = "GREŠKA: " + e.message; } }
+      out.ok = true;
+    } catch (e) { out.error = e.message; }
+    return out;
+  }
+
+  return { configured, tools, test, reset: () => { cache = {}; } };
+}
+
+module.exports = { createMinimax };

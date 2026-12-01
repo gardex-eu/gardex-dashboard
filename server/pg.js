@@ -6,6 +6,7 @@
 "use strict";
 const crypto = require("node:crypto");
 const { McpClient } = require("./mcp-client");
+const { createMinimax } = require("./minimax");
 
 const AI_KEY = process.env.ANTHROPIC_API_KEY || "";
 // Model: iz .env.pg (AI_MODEL / AI_MODEL_QUICK) ili sam bira najnoviji Sonnet / Haiku sa liste modela naloga
@@ -46,13 +47,15 @@ function create({ store, auth, Auth, readBody, send, fail }) {
   const mx = new McpClient({ url: process.env.PG_AMCP_URL, apiKey: process.env.PG_AMCP_API_KEY,
     authHeader: process.env.PG_AMCP_AUTH_HEADER || "X-API-Key", authPrefix: process.env.PG_AMCP_AUTH_PREFIX ? process.env.PG_AMCP_AUTH_PREFIX.trim() + " " : "" });
 
+  const mxd = createMinimax(); // direktno na Minimax API (ako je MX_* u .env.pg), inače AnythingMCP
+  const mxOn = () => mxd.configured || mx.configured;
   const googleSetup = () => !!(G_ID && G_SECRET);
   const googleOn = () => googleSetup() && !!getS("google_refresh");
   const can = (user, mode) => !user.perms.driver && Auth.can(user.perms, "trips", mode);
 
   function status(user) {
     if (user.perms.driver) return { ai: false, mcp: false };
-    return { ai: !!AI_KEY, mcp: googleOn() || mx.configured, google: googleOn(), minimax: mx.configured };
+    return { ai: !!AI_KEY, mcp: googleOn() || mxOn(), google: googleOn(), minimax: mxOn() };
   }
 
   /* ---------------- AI ---------------- */
@@ -280,9 +283,13 @@ function create({ store, auth, Auth, readBody, send, fail }) {
 
   /* ---------------- Minimax preko AnythingMCP ---------------- */
   async function minimax(a, write) {
-    if (!mx.configured) throw new ToolErr("server_not_connected", "Minimax (AnythingMCP) nije podešen na serveru.", 503);
+    if (!mxOn()) throw new ToolErr("server_not_connected", "Minimax nije podešen na serveru.", 503);
     const tool = String(a.tool || "");
     if (!MX_TOOLS.includes(tool)) throw new ToolErr("tool_error", "unknown tool: " + tool);
+    if (mxd.configured) {
+      if (!mxd.tools[tool]) throw new ToolErr("tool_error", "unknown tool: " + tool);
+      try { return { payload: await mxd.tools[tool](a.arguments || {}) }; } catch (e) { throw new ToolErr("tool_error", e.message); }
+    }
     let r;
     try { r = await mx.callTool(tool, a.arguments || {}); } catch (e) { throw new ToolErr("tool_error", e.message); }
     const text = (r && r.content || []).filter(c => c.type === "text").map(c => c.text).join("\n");
@@ -298,7 +305,7 @@ function create({ store, auth, Auth, readBody, send, fail }) {
   function listTools() {
     const servers = [];
     if (googleOn()) for (const [server, d] of Object.entries(SERVERS)) servers.push({ server, tools: Object.keys(d.tools) });
-    if (mx.configured) servers.push({ server: "AnythingMCP", tools: ["anythingmcp_run_read_tool", "anythingmcp_run_write_tool"] });
+    if (mxOn()) servers.push({ server: "AnythingMCP", tools: ["anythingmcp_run_read_tool", "anythingmcp_run_write_tool"] });
     return { fileArgs: false, servers };
   }
 
@@ -677,6 +684,11 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         if (!can(user, "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
         const b = await readBody(req, 1000);
         return send(res, 200, await contactsImport({ months: +b.months || 12, both: b.both !== false }, user.email));
+      }
+      if (m === "GET" && p === "/api/pg/minimax/test") {
+        if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
+        if (!mxd.configured) return send(res, 200, { ok: false, error: "MX_CLIENT_ID / MX_CLIENT_SECRET / MX_USERNAME / MX_PASSWORD nisu upisani u .env.pg" });
+        mxd.reset(); return send(res, 200, await mxd.test());
       }
       if (m === "GET" && p === "/api/pg/contacts-import") return send(res, 200, cImp);
       if (m === "POST" && p === "/api/pg/invoice-sync") {
