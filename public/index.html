@@ -557,7 +557,7 @@ function postImgs(p){ if(!p) return; const ids=postIds(p);
 
 let MCP = null;
 function mcpPayload(r){ let x = r && (r.payload!==undefined ? r.payload : r); if(x && Array.isArray(x.content)){ const t=x.content.find(c=>c.type==="text"); x = t ? t.text : x; } if(typeof x==="string"){ try{ x=JSON.parse(x); }catch(_){} } if(x && x.result!==undefined && typeof x.result!=="object"){ try{ x=JSON.parse(x.result); }catch(_){} } return x||{}; }
-async function amcp(write, tool, args){ const r = await MCP.callTool("Gardex MCP", tool, args); const x = mcpPayload(r); if(x && x.error) throw new Error(typeof x.error==="string"?x.error:JSON.stringify(x.error).slice(0,200)); return x; }
+async function amcp(write, tool, args){ let r; for(let t=0;;t++){ try{ r = await MCP.callTool("Gardex MCP", tool, args); break; }catch(e){ if(e&&e.code==="unavailable"&&t<3){ await new Promise(z=>setTimeout(z,2500*(t+1))); continue; } throw e; } } const x = mcpPayload(r); if(x && x.error) throw new Error(typeof x.error==="string"?x.error:JSON.stringify(x.error).slice(0,200)); return x; }
 const sleep = ms => new Promise(r=>setTimeout(r,ms));
 async function igReady(id){ for(let i=0;i<20;i++){ const st = await amcp(false,"instagram_get_container_status",{container_id:id}); if(st.status_code==="FINISHED") return; if(st.status_code==="ERROR"||st.status_code==="EXPIRED") throw new Error("Instagram: "+(st.status||st.status_code)); await sleep(3000); } throw new Error("Instagram obrada traje predugo"); }
 async function publishNow(p){
