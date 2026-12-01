@@ -60,7 +60,8 @@ function createMinimax() {
   async function vatRate(percent, note) {
     const list = await vatList();
     const mode = percent > 0 ? "SI" : /reverse|obrnjen/i.test(note || "") ? "EU" : "EX";
-    const code = E["MX_VAT_" + mode];
+    // Minimax SI: N = neobdavčeno (storitve v EU, obrnjena obveznost), O = oproščeno (izvoz/izven EU); menja se u .env.pg
+    const code = E["MX_VAT_" + mode] || { SI: "S", EU: "N", EX: "O" }[mode];
     const pct = v => Number(v.Percent ?? v.VatPercent ?? v.Rate ?? NaN);
     const txt = v => [v.Code, v.Name, v.Description].filter(Boolean).join(" ");
     let v = code ? list.find(x => String(x.Code).toUpperCase() === code.toUpperCase()) : null;
