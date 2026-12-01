@@ -723,7 +723,7 @@ function viewLog() {
   const prof = list.filter(j => N(j.sellPrice)).reduce((a, j) => a + N(j.price) - N(j.sellPrice), 0), cut = list.reduce((a, j) => a + N(j.cut), 0);
   const owedUs = S.jobs.filter(j => !j.clientPaid).reduce((a, j) => a + N(j.price), 0), weOwe = S.jobs.filter(j => !j.carrierPaid && N(j.sellPrice)).reduce((a, j) => a + N(j.sellPrice), 0);
   const lateUs = S.jobs.filter(j => !j.clientPaid && due(j) && due(j) < today()).length;
-  return `<div class="top"><h1>Logistika · ${esc(mLabel(month))}</h1>${monthNav()}</div>
+  return `<div class="top"><h1>Logistika · ${esc(mLabel(month))}</h1><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button id="mxpay" title="Računi označeni zeleno (plaćeno) u Minimaxu se označe kao Naplaćeno. Server ovo radi i sam na svakih 30 minuta.">Proveri plaćanja (Minimax)</button>${monthNav()}</div></div>
   <div class="figs"><div><span>Poslova</span><div class="fig-n">${list.length}</div></div><div><span>Od klijenata</span><div class="fig-n">${eur(inn)}</div></div><div><span>Prevoznicima</span><div class="fig-n">${eur(out)}</div></div><div><span>Profit (prodati)</span><div class="fig-n ${prof < 0 ? 'hot' : ''}">${eur(prof)}</div></div><div><span>CUT (za isplatu)</span><div class="fig-n">${eur(cut)}</div></div><div><span>Profit posle CUT</span><div class="fig-n ${prof - cut < 0 ? 'hot' : ''}">${eur(prof - cut)}</div></div><div><span>Klijenti nam duguju</span><div class="fig-n ${lateUs ? 'hot' : ''}">${eur(owedUs)}</div></div><div><span>Mi dugujemo prevoznicima</span><div class="fig-n">${eur(weOwe)}</div></div></div>
   <div class="grid2"><div class="card"><h2>Novi posao: nalog od klijenta</h2>${dropZone('job', '', 'Ubaci nalog koji smo dobili')}</div>
   <div class="card"><h2>Status pošiljki</h2><p style="margin:0 0 10px">Prevoznik odgovara na mejl sa nalogom (utovareno, na putu, istovareno, POD u prilogu). Claude čita odgovore, upisuje status u tabelu i čuva POD na Drive.</p>${mcp ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button id="stask" ${S.jobs.some(canAsk) ? '' : 'disabled'}>Pitaj sve prevoznike za status (${S.jobs.filter(canAsk).length})</button><button id="stchk" ${stBusy ? 'disabled' : ''}>${stBusy ? 'Proveravam…' : 'Proveri statuse iz mejlova'}</button></div>` : '<p class="note">Gmail nije dostupan u ovom prikazu.</p>'}<p class="note">Web link za prevoznike dolazi sa serverom.</p></div>
@@ -1620,14 +1620,26 @@ async function mxCall(tool, args, write) {
   return r.payload ?? r;
 }
 const deepFind = (o, keys) => { if (!o || typeof o !== 'object') return undefined; for (const k of keys) if (o[k] != null && o[k] !== '') return o[k]; for (const v of Object.values(o)) { const r = deepFind(v, keys); if (r != null) return r; } };
+// zapamćeni podaci kupca za račune (na kontaktu): email, ID za DDV, adresa, rok, DDV režim
+const nkey = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const invProf = name => { const k = nkey(name); return k ? S.contacts.find(c => c.inv && nkey(c.company) === k) || S.contacts.find(c => c.inv && k.length > 5 && (nkey(c.company).startsWith(k) || k.startsWith(nkey(c.company)))) : null; };
+async function saveProf(d) {
+  const k = nkey(d.name); if (!k) return;
+  const old = S.contacts.find(c => nkey(c.company) === k);
+  const c = old ? clone(old) : {id: cid({company: d.name, email: d.email}), company: d.name, type: 'klijent', onList: true, everyH: 48, lastAsked: '', jobs: 0, createdAt: new Date().toISOString()};
+  c.inv = {email: d.email || '', vat: d.vat || '', addr: d.addr || '', payDays: d.payDays || '', mode: d.mode || '', at: today()};
+  if (d.vat && !c.vat) c.vat = d.vat; if (d.email && !c.email) c.email = d.email;
+  await put('contacts', c);
+}
 function invDraft(col, o) {
-  const m = vatMode(o), price = N(o.invoiceAmount) || N(o.price);
-  return {mode: m, net: price, dateIssued: today(), dateTrans: o.to?.date || o.from?.date || today(), payDays: N(o.payDays) || 30,
+  const p = invProf(o.client?.name)?.inv || {};
+  const m = o.client?.vat ? vatMode(o) : p.mode || vatMode(o), price = N(o.invoiceAmount) || N(o.price);
+  return {mode: m, net: price, dateIssued: today(), dateTrans: o.to?.date || o.from?.date || today(), payDays: N(p.payDays) || N(o.payDays) || 30, prof: p,
     line: `Prevoz / Transport ${o.from?.city || ''} → ${o.to?.city || ''}${o.orderNo ? ', vaš nalog / your order ' + o.orderNo : ''}${o.from?.date ? ', ' + fd(o.from.date) : ''}${col === 'trips' && vName(o.vehicleId)?.plate ? ', vozilo ' + vName(o.vehicleId).plate : ''}`};
 }
 function openInvoice(col, id) {
   const o = S[col].find(x => x.id === id); if (!o) return;
-  const d = invDraft(col, o), c = o.client || {};
+  const d = invDraft(col, o), c0 = o.client || {}, P = d.prof || {}, c = {...c0, vat: c0.vat || P.vat, email: P.email || c0.email, address: c0.address || P.addr};
   const draw = () => {
     const v = VAT[d.mode], gross = Math.round(d.net * (1 + v.rate / 100) * 100) / 100;
     showOv(`<div class="mh"><h2>Račun · ${esc(c.name || 'klijent')}</h2><button id="x" aria-label="Zatvori">✕</button></div>
@@ -1635,7 +1647,7 @@ function openInvoice(col, id) {
     <label class="f w">Stavka<input id="iv-line" value="${esc(d.line)}"></label><label class="f">Iznos neto €<input id="iv-net" type="number" step="any" value="${esc(d.net)}"></label><label class="f">DDV<select id="iv-vatm">${Object.entries(VAT).map(([k, x]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${x.label}</option>`).join('')}</select></label>
     <label class="f">Datum računa<input id="iv-di" type="date" value="${esc(d.dateIssued)}"></label><label class="f">Datum opravljene storitve<input id="iv-dt" type="date" value="${esc(d.dateTrans)}"></label><label class="f">Rok plačila (dana)<input id="iv-pd" type="number" value="${esc(d.payDays)}"></label><div><span class="note">Ukupno za plaćanje</span><div class="fig-n" style="font-size:24px">${eur2(gross)}</div></div></div>
     ${v.note ? `<p class="note">Napomena na računu: ${esc(v.note)}</p>` : ''}
-    <p class="note" id="ivst">Minimax: kupac se traži po ID za DDV i imenu, a ako ga nema, sam se registruje. Račun se izda, PDF ide na Drive (Racuni) i može odmah da se pošalje klijentu.</p>
+    ${P.at ? `<p class="note">✓ Podaci kupca (mejl, ID za DDV, adresa, rok, DDV) su popunjeni iz prošlog računa (${esc(fd(P.at))}).</p>` : ''}<p class="note" id="ivst">Minimax: kupac se traži po ID za DDV i imenu, a ako ga nema, sam se registruje. Račun se izda, PDF ide na Drive (Racuni) i može odmah da se pošalje klijentu.</p>
     <details style="margin-top:8px"><summary class="note" style="cursor:pointer">Račun već postoji u Minimaxu? Upišite ga ručno</summary><div class="fg" style="margin-top:8px"><label class="f">Broj računa<input id="iv-no"></label><label class="f">PDF računa<input id="iv-file" type="file" accept="application/pdf"></label></div><div class="act" style="justify-content:flex-start"><button id="iv-man">Sačuvaj ručno unet račun</button></div></details>
     <div class="act"><button id="x2">Otkaži</button><button class="pri" id="iv-go" ${mcp ? '' : 'disabled'}>Napravi račun u Minimaxu</button></div>`);
     $('#x').onclick = $('#x2').onclick = hideOv;
@@ -1681,6 +1693,7 @@ async function saveInvoice(col, id, d, no, file, mxId) {
   Object.assign(x, {invoiceNo: no, invoiceDate: d.dateIssued, invoiceAmount: Math.round(d.net * (1 + v.rate / 100) * 100) / 100, payDays: d.payDays, minimaxId: mxId || x.minimaxId || ''});
   x.client = {...(x.client || {}), name: d.name || x.client?.name, vat: d.vat || x.client?.vat, email: d.email || x.client?.email, address: d.addr || x.client?.address};
   await put(col, x); hideOv();
+  try { await saveProf(d); } catch (_) {}
   if (file) { const f = new File([file], `Racun ${safeName(no)} ${safeName(x.client?.name)}.pdf`, {type: 'application/pdf'}); invBlobs[id] = f; if (drive) await driveSave(col, id, f, 'Racuni', 'Račun'); }
   toast('Račun ' + no + ' je sačuvan.');
   sendInvoice(col, id);
@@ -2052,6 +2065,7 @@ function render() {
   $('#stchk') && ($('#stchk').onclick = checkStatuses);
   $('#stask') && ($('#stask').onclick = askAll);
   app.querySelectorAll('[data-ask]').forEach(b => b.onclick = e => { e.stopPropagation(); askOne(b.dataset.ask); });
+  $('#mxpay') && ($('#mxpay').onclick = async e => { const b = e.target; b.disabled = true; b.textContent = 'Proveravam…'; try { const r = await fetch('/api/pg/minimax/paysync', {method: 'POST', headers: {'X-Gardex': '1', 'Content-Type': 'application/json'}, body: '{}', credentials: 'same-origin'}).then(x => x.json()); toast(r.ok ? (r.marked.length ? 'Označeno kao naplaćeno: ' + r.marked.join(', ') : 'Nema novih plaćenih računa.') : 'Minimax: ' + (r.message || r.error || 'greška')); } catch (_) { toast('Server nije dostupan.'); } b.disabled = false; b.textContent = 'Proveri plaćanja (Minimax)'; });
   app.querySelectorAll('[data-askdocs]').forEach(b => b.onclick = e => { e.stopPropagation(); askDocs(b.dataset.askdocs); });
   app.querySelectorAll('[data-gi]').forEach(b => b.onclick = () => importMail(b.dataset.gi, b.dataset.kind));
   if (route === 'kontakti') { bindKontakti(); $('#xlc').onclick = exportContacts; }

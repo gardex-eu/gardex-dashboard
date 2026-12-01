@@ -438,6 +438,29 @@ function create({ store, auth, Auth, readBody, send, fail }) {
       }
     } catch (e) { console.error("Noćni izveštaj:", e.message); }
   }
+  /* ---------------- Minimax: plaćeni računi → "Naplaćeno" u tabelama ---------------- */
+  const nInv = v => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  async function paySync(who = "minimax") {
+    if (!mxd.configured) return { ok: false, error: "Minimax nije povezan" };
+    const from = new Date(Date.now() - 200 * 864e5).toISOString().slice(0, 10);
+    const paid = await mxd.paidSince(from);
+    const byId = new Set(paid.map(p => String(p.id))), byNo = new Set(paid.flatMap(p => p.nums.map(nInv)));
+    const ops = [], marked = [], today = ljDate();
+    for (const col of ["jobs", "trips"]) for (const d of store.list(col, { limit: 5000 }).docs) {
+      const x = d.data, pk = col === "trips" ? "paid" : "clientPaid"; if (!x || x[pk]) continue;
+      const no = nInv(x.invoiceNo || x.clientInvoiceNo);
+      if ((x.minimaxId && byId.has(String(x.minimaxId))) || (no && byNo.has(no))) {
+        ops.push({ op: "merge", path: col + "/" + d.id, data: { [pk]: true, [pk + "At"]: x[pk + "At"] || today, paidSrc: "minimax" } });
+        marked.push((x.no || x.orderNo || d.id) + " · " + (x.invoiceNo || ""));
+      }
+    }
+    for (let i = 0; i < ops.length; i += 150) store.write(ops.slice(i, i + 150), who);
+    setS("mx_paysync", new Date().toISOString());
+    return { ok: true, paidInMinimax: paid.length, marked };
+  }
+  setInterval(async () => { try { if (mxd.configured) { const r = await paySync(); if (r.marked?.length) console.log("Minimax plaćeno:", r.marked.join(", ")); } } catch (e) { console.error("Minimax paysync:", e.message); } }, 30 * 60 * 1000);
+  setTimeout(() => paySync().catch(e => console.error("Minimax paysync:", e.message)), 90 * 1000);
+
   setTimeout(tick, 60 * 1000);
   setInterval(tick, 20 * 60 * 1000);
 
@@ -684,6 +707,10 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         if (!can(user, "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
         const b = await readBody(req, 1000);
         return send(res, 200, await contactsImport({ months: +b.months || 12, both: b.both !== false }, user.email));
+      }
+      if (m === "POST" && p === "/api/pg/minimax/paysync") {
+        if (!can(user, "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+        try { return send(res, 200, await paySync(user.email)); } catch (e) { return fail(res, 502, "tool_error", e.message); }
       }
       if (m === "GET" && p === "/api/pg/minimax/test") {
         if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");

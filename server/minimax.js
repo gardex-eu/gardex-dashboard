@@ -160,7 +160,19 @@ function createMinimax() {
     return out;
   }
 
-  return { configured, tools, test, reset: () => { cache = {}; } };
+  // plaćeni računi (zeleno u Minimaxu) od datuma: [{id, nums:[...], paidValue, date}]
+  async function paidSince(from) {
+    const out = [];
+    for (let page = 1; page <= 10; page++) {
+      const j = await call("GET", await O(`issuedinvoices?InvoiceType=R&PaymentStatus=Placan&DateIssuedFrom=${from}&PageSize=500&CurrentPage=${page}`));
+      const r = rows(j);
+      for (const x of r) if (x.PaymentStatus === "Placan") out.push({ id: x.IssuedInvoiceId, nums: [x.InvoiceNumber, x.Numbering, x.Year && x.InvoiceNumber != null ? x.Year + "-" + x.InvoiceNumber : ""].filter(v => v != null && v !== "").map(String), customer: x.Customer?.Name || "", modified: x.RecordDtModified || "" });
+      if (r.length < 500) break;
+    }
+    return out;
+  }
+
+  return { configured, tools, test, paidSince, reset: () => { cache = {}; } };
 }
 
 module.exports = { createMinimax };
