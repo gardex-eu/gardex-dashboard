@@ -592,7 +592,7 @@ function logGrid(list) {
     kg += N(j.weightKg); inn += N(j.price); out += N(j.sellPrice); prof += p || 0; cut += N(j.cut); if (!j.clientPaid) owed += N(j.price); if (!j.carrierPaid) weOwe += N(j.sellPrice);
     const docs = j.carrierDocsAt ? `${esc(fd(j.carrierDocsAt))}${j.carrierDocsUrl ? ` <a href="${esc(j.carrierDocsUrl)}" target="_blank" rel="noopener" title="Folder sa dokumentima na Drive-u">📁</a>` : ''}` : '—';
     const okCell = j.carrierDocsOk ? `<td class="in" title="Račun knjižen, rok ${esc(fd(due))}"><input data-ed="jobs:${esc(j.id)}:carrierDocsOk" type="date" value="${esc(j.carrierDocsOk)}"><small style="display:block;color:#1D7A46;font-weight:700;padding:0 4px">✓ knjiženo</small></td>` : `<td class="in">${j.carrierDocsAt ? `<button class="mini pri" data-docok="${esc(j.id)}" title="Dokumenti su u redu, račun je knjižen – od danas ide rok plaćanja">Dokumenti OK · knjiži</button>` : `<input data-ed="jobs:${esc(j.id)}:carrierDocsOk" type="date">`}</td>`;
-    return `<tr class="dr click ${i % 2 ? 'odd' : ''} ${st}" data-job="${esc(j.id)}"><td class="rn">${++rn}</td><td><b>${esc(j.no)}</b></td><td class="c ai">${esc(fd(j.orderDate || j.from?.date))}</td>${tdN(j.weightKg, num)}${tdN(j.price)}<td class="c ai">${esc(zcode(j.from))}</td><td class="c ai">${esc(zcode(j.to))}</td><td class="ai">${esc(j.client?.name)}</td><td class="ai">${esc(j.orderNo)}</td>${j.invoiceNo || invReady('jobs', j) ? `<td style="white-space:nowrap">${invBtn('jobs', j)}</td>` : inTxt('jobs:' + j.id + ':invoiceNo', j.invoiceNo)}${inYN('jobs:' + j.id + ':clientPaid', j.clientPaid)}<td>${esc(j.carrier?.name || '—')}</td>${tdN(j.sellPrice)}<td class="n ${p == null ? '' : p < 0 ? 'neg' : 'pos'}">${p == null ? '—' : eur(p)}</td>${inNum('jobs:' + j.id + ':cut', j.cut, '0')}<td class="c">${docs}</td>${okCell}<td class="c"><b>${esc(fd(due) || '—')}</b></td>${inYN('jobs:' + j.id + ':carrierPaid', j.carrierPaid)}<td>${trackCell(j) || stPill(j)}${j.trackToken ? ` <button class="del" data-tlink="${esc(trackUrl(j))}" title="Kopiraj link za prevoznika">Link</button>` : ''}${canAsk(j) ? ` <button class="del" data-ask="${esc(j.id)}">Pitaj status</button>` : ''}</td><td><button class="del" data-del="jobs:${esc(j.id)}" aria-label="Obriši posao">Obriši</button></td></tr>`;
+    return `<tr class="dr click ${i % 2 ? 'odd' : ''} ${st}" data-job="${esc(j.id)}"><td class="rn">${++rn}</td><td><b>${esc(j.no)}</b></td><td class="c ai">${esc(fd(j.orderDate || j.from?.date))}</td>${tdN(j.weightKg, num)}${tdN(j.price)}<td class="c ai">${esc(zcode(j.from))}</td><td class="c ai">${esc(zcode(j.to))}</td><td class="ai">${esc(j.client?.name)}</td><td class="ai">${esc(j.orderNo)}</td>${j.invoiceNo || invReady('jobs', j) ? `<td style="white-space:nowrap">${invBtn('jobs', j)}</td>` : inTxt('jobs:' + j.id + ':invoiceNo', j.invoiceNo)}${inYN('jobs:' + j.id + ':clientPaid', j.clientPaid)}<td>${esc(j.carrier?.name || '—')}</td>${tdN(j.sellPrice)}<td class="n ${p == null ? '' : p < 0 ? 'neg' : 'pos'}">${p == null ? '—' : eur(p)}</td>${inNum('jobs:' + j.id + ':cut', j.cut, '0')}<td class="c">${docs}</td>${okCell}<td class="c"><b>${esc(fd(due) || '—')}</b></td>${inYN('jobs:' + j.id + ':carrierPaid', j.carrierPaid)}<td>${trackCell(j) || stPill(j)}${j.trackToken ? ` <button class="del" data-tlink="${esc(trackUrl(j))}" title="Kopiraj link za prevoznika">Link</button>` : ''}${canAsk(j) ? ` <button class="del" data-ask="${esc(j.id)}">Pitaj status</button>` : ''}${canDocs(j) ? ` <button class="del" data-askdocs="${esc(j.id)}" title="Mejl prevozniku: samo CMR + račun preko linka">CMR + račun${j.docsAsked ? ' ✓' : ''}</button>` : ''}</td><td><button class="del" data-del="jobs:${esc(j.id)}" aria-label="Obriši posao">Obriši</button></td></tr>`;
   }).join('');
   const tot = `<tr class="tt"><td class="rn">${++rn}</td><td colspan="2">UKUPNO MESEC</td><td class="n">${num(kg)}</td><td class="n">${eur(inn)}</td><td colspan="2"></td><td colspan="4">Klijenti duguju: ${eur(owed)}</td><td></td><td class="n">${eur(out)}</td><td class="n">${eur(prof)}</td><td class="n">${eur(cut)}</td><td colspan="${cols.length - 14}"><b>Profit posle CUT: ${eur(prof - cut)}</b> · Mi dugujemo prevoznicima: ${eur(weOwe)}</td></tr>`;
   return `<div class="xlw"><table class="xl">${xlHead(cols)}<tbody>${rows}${tot}</tbody></table></div><p class="note">Rok = odobreno + ${45} dana (ili rok upisan kod prevoznika). <span style="background:#F28B82;padding:0 6px;border-radius:4px">Crveno</span>: rok je prošao, a prevoznik nije plaćen. <span style="background:#FFE9A8;padding:0 6px;border-radius:4px">Žuto</span>: do roka 5 dana ili manje. Prevoznika i prodajnu cenu upisujete u nalogu (klik na red). <b>CUT</b> = iznos koji plaćamo onome ko nam je dao turu; na kraju meseca se odbija od profita.</p>`;
@@ -1756,14 +1756,36 @@ please send us the current status of transport order ${j.no} (${route}${j.from?.
 – Is the cargo loaded / unloaded?
 – After delivery, please attach the signed POD / CMR.
 
-Please reply to this email.
+You can update the status online (loaded / unloaded with time) and upload the CMR and your invoice here – no login needed:
+${trackUrl(j) || '(link will follow)'}
+
+Or simply reply to this email.
 
 Best regards,
 ${j.issuedBy || 'Dusan Renovčević'}
 PLANET GLOBAL d.o.o. · planetglobal.dispo@gmail.com`};
 }
 async function markAsked(j) { const x = clone(S.jobs.find(y => y.id === j.id) || j); x.statusAsked = new Date().toISOString(); await put('jobs', x); }
-function askOne(id) { const j = S.jobs.find(x => x.id === id); if (!j) return; const t = askText(j); mailDialog({title: `Pitaj za status · ${j.no}`, to: j.carrier.email, subject: t.subject, body: t.body, done: () => markAsked(j)}); }
+async function ensureToken(j) { if (j.trackToken) return j; const x = clone(S.jobs.find(y => y.id === j.id) || j); x.trackToken = newToken(); await put('jobs', x); j.trackToken = x.trackToken; return j; }
+const canDocs = j => j.carrier?.email && mailOk(j.carrier.email) && stOf(j) !== 'uzeto' && !j.carrierDocsAt;
+function docsText(j) {
+  const c = j.carrier || {}, route = `${j.from?.city || ''} → ${j.to?.city || ''}`;
+  return {subject: `CMR + invoice – transport order ${j.no}${j.from?.city || j.to?.city ? ` (${route})` : ''}`,
+    body: `Hello${c.contact ? ' ' + c.contact : ''},
+
+for transport order ${j.no} (${route}${j.to?.date ? ', unloading ' + fd(j.to.date) : ''}) we have not yet received the documents.
+
+Please upload the signed CMR / POD and your invoice via this link (no login needed):
+${trackUrl(j)}
+
+Office-scanned copies are enough, no originals needed. Payment term starts once both documents are received.
+
+Best regards,
+${j.issuedBy || 'Dusan Renovčević'}
+PLANET GLOBAL d.o.o. · planetglobal.dispo@gmail.com`};
+}
+async function askDocs(id) { const j = S.jobs.find(x => x.id === id); if (!j) return; await ensureToken(j); const t = docsText(j); mailDialog({title: `CMR + račun · ${j.no}`, to: j.carrier.email, subject: t.subject, body: t.body, done: async () => { const x = clone(S.jobs.find(y => y.id === j.id) || j); x.docsAsked = new Date().toISOString(); await put('jobs', x); }}); }
+async function askOne(id) { const j = S.jobs.find(x => x.id === id); if (!j) return; await ensureToken(j); const t = askText(j); mailDialog({title: `Pitaj za status · ${j.no}`, to: j.carrier.email, subject: t.subject, body: t.body, done: () => markAsked(j)}); }
 function askAll() {
   const L = S.jobs.filter(canAsk);
   showOv(`<div class="mh"><h2>Pitati ${L.length} prevoznika za status?</h2><button id="x">✕</button></div><div class="scroll"><table><tbody>${L.map(j => `<tr><td><b>${esc(j.no)}</b><small>${esc(j.from?.city)} → ${esc(j.to?.city)}</small></td><td>${esc(j.carrier?.name)}<small>${esc(j.carrier?.email)}</small></td><td>${esc(ST[stOf(j)])}</td></tr>`).join('')}</tbody></table></div><p class="note" id="sst">Svaki prevoznik dobija svoj mejl sa brojem naloga. Kad odgovore, kliknite „Proveri statuse iz mejlova“.</p><div class="act"><button id="x2">Otkaži</button><button class="pri" id="go">Pošalji upite</button></div>`);
@@ -1772,7 +1794,7 @@ function askAll() {
     e.target.disabled = true; let ok = 0; const bad = [];
     for (const j of L) {
       $('#sst').innerHTML = `<span class="spin"></span>Šaljem ${ok + bad.length + 1} / ${L.length}…`;
-      try { const t = askText(j); await sendMail({to: [j.carrier.email], subject: t.subject, body: t.body}); await markAsked(j); ok++; }
+      try { await ensureToken(j); const t = askText(j); await sendMail({to: [j.carrier.email], subject: t.subject, body: t.body}); await markAsked(j); ok++; }
       catch (er) { bad.push(j.no + ': ' + gmErr(er)); if (['server_not_connected', 'needs_reauth', 'not_in_manifest', 'no_mcp', 'approval_required'].includes(er?.code)) break; }
     }
     $('#sst').textContent = `Poslato ${ok}.` + (bad.length ? ' Nije poslato: ' + bad.join(' · ') : '');
@@ -2030,6 +2052,7 @@ function render() {
   $('#stchk') && ($('#stchk').onclick = checkStatuses);
   $('#stask') && ($('#stask').onclick = askAll);
   app.querySelectorAll('[data-ask]').forEach(b => b.onclick = e => { e.stopPropagation(); askOne(b.dataset.ask); });
+  app.querySelectorAll('[data-askdocs]').forEach(b => b.onclick = e => { e.stopPropagation(); askDocs(b.dataset.askdocs); });
   app.querySelectorAll('[data-gi]').forEach(b => b.onclick = () => importMail(b.dataset.gi, b.dataset.kind));
   if (route === 'kontakti') { bindKontakti(); $('#xlc').onclick = exportContacts; }
 }
