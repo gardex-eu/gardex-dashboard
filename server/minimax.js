@@ -142,7 +142,7 @@ function createMinimax() {
 
   // provera veze (za administratora): šta je Minimax pronašao, bez ičega upisanog
   async function test() {
-    const out = { ok: false };
+    const out = { ok: false, korisnik: JSON.stringify(E.MX_USERNAME || ""), clientId: JSON.stringify(E.MX_CLIENT_ID || ""), duzinaLozinke: (E.MX_PASSWORD || "").length, duzinaGesla: (E.MX_CLIENT_SECRET || "").length };
     try {
       await token(); out.login = "ok";
       const list = rows(await call("GET", "currentuser/orgs"));
