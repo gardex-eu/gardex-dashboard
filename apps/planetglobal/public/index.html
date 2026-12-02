@@ -538,7 +538,7 @@ const INV_VIA = {minimax: 'Minimax', invotix: 'Invotix'};
 function invCell(col, o) {
   if (o.invoiceNo) return `<td style="white-space:nowrap">${invBtn(col, o)}</td>`;
   const via = o.invVia || 'minimax';
-  return `<td style="white-space:nowrap"><div style="display:flex;gap:4px;align-items:center"><select data-ed="${col}:${esc(o.id)}:invVia" title="Program za račun" style="width:auto;min-width:0;flex:0 0 auto;padding:3px 4px;font-size:12px;height:auto">${Object.entries(INV_VIA).map(([k, l]) => `<option value="${k}" ${k === via ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="del" data-inv="${col}:${esc(o.id)}" style="flex:0 0 auto">Napravi račun</button></div></td>`;
+  return `<td style="white-space:nowrap"><div style="display:flex;gap:4px;align-items:center"><select data-ed="${col}:${esc(o.id)}:invVia" title="Program za račun" style="width:auto;min-width:0;flex:0 0 auto;padding:3px 4px;font-size:12px;height:auto">${Object.entries(INV_VIA).map(([k, l]) => `<option value="${k}" ${k === via ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="del" data-inv="${col}:${esc(o.id)}" style="flex:0 0 auto">Napravi račun</button><input data-ed="${col}:${esc(o.id)}:invoiceNo" placeholder="ili upiši br. računa" title="Broj računa (ako je račun već napravljen)" style="width:130px;min-width:0;flex:0 0 auto;padding:3px 6px;font-size:12px;height:auto"></div></td>`;
 }
 function flotaGrid(list) {
   const cols = ['Datum naloga', 'Vozač', 'Kombi', 'Kg', 'Cena €', 'Utovar', 'Istovar', 'Nalogodavac', 'Referenca naloga', 'Naš račun br.', 'Naplaćeno', 'Datum naplate', 'Dokumenti', null];
