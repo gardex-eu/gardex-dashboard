@@ -9,6 +9,7 @@ const { Auth } = require("./auth");
 const { McpClient } = require("./mcp-client");
 const { createAgentMcp } = require("./agent-mcp");
 const agentAi = require("./agent-ai");
+const claude = require("./claude-direct");
 const APPCFG = require("./app-config");
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
@@ -171,7 +172,7 @@ async function route(req, res) {
 
   if (p === "/api/me" && m === "GET") {
     if (pg) return send(res, 200, { ...user, app: APPCFG.name, driver: !!user.perms.driver, ...pg.status(user) });
-    return send(res, 200, { ...user, mcp: mcp.configured, ai: agentAi.enabled(), aiAuto: agentAi.configured() });
+    return send(res, 200, { ...user, mcp: mcp.configured, ai: agentAi.enabled() || claude.configured(), aiAuto: agentAi.configured(), aiDirect: claude.configured() });
   }
   if (p === "/api/me/password" && m === "POST") {
     const b = await readBody(req, 10000);
@@ -214,6 +215,12 @@ async function route(req, res) {
     return;
   }
   if (pg && p.startsWith("/api/pg/")) return pg.route(req, res, p, m, user, url);
+  if (m === "POST" && p === "/api/ai/direct") {
+    if (!claude.configured()) return fail(res, 503, "not_configured", "Claude API ključ nije upisan na serveru.");
+    let b; try { b = await readBody(req, 4 * 1024 * 1024); } catch (e) { return storeErr(res, e); }
+    try { return send(res, 200, await claude.ask(user, b)); }
+    catch (e) { res.writeHead(e.status || 502, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: e.code || "upstream_error", message: e.message, text: e.text || "" })); }
+  }
   if (m === "POST" && p === "/api/ai/request") {
     if (!agentAi.enabled()) return fail(res, 503, "not_configured", "AI asistent je isključen na serveru.");
     let b; try { b = await readBody(req, 1024 * 1024); } catch (e) { return storeErr(res, e); }

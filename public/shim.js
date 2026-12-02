@@ -145,8 +145,20 @@
       timer = setInterval(check, 5000);
     });
   }
-  const sampleFn = (input, opts) => agentRequest("text", input, opts);
-  sampleFn.json = (input, opts) => agentRequest("json", input, opts);
+  // direktno preko Claude API ključa (brzo); bez ključa – preko agenta
+  async function directRequest(format, input, opts = {}) {
+    const signal = opts.signal;
+    if (signal && signal.aborted) throw err("cancelled", "Zaustavljeno");
+    let r;
+    try { r = await fetch("/api/ai/direct", { method: "POST", headers: H, body: JSON.stringify({ format, input }), credentials: "same-origin", signal }); }
+    catch (e) { if (signal && signal.aborted) throw err("cancelled", "Zaustavljeno"); throw err("unavailable", "Server nije dostupan – proveri internet vezu."); }
+    let j = {}; try { j = await r.json(); } catch (_) {}
+    if (!r.ok) { const e = err(j.error || "error", j.message || ("HTTP " + r.status)); if (j.text) e.text = j.text; throw e; }
+    return format === "json" ? j.json : { text: j.text || "" };
+  }
+  const run = (format, input, opts) => window.__gxAiDirect ? directRequest(format, input, opts) : agentRequest(format, input, opts);
+  const sampleFn = (input, opts) => run("text", input, opts);
+  sampleFn.json = (input, opts) => run("json", input, opts);
   const sample = Object.freeze(sampleFn);
 
   window.claude = Object.freeze({
@@ -210,7 +222,8 @@
 
   mePromise.then(me => {
     if (!me) return;
-    window.__gxAiManual = !!(me.ai && !me.aiAuto);
+    window.__gxAiDirect = !!me.aiDirect;
+    window.__gxAiManual = !!(me.ai && !me.aiAuto && !me.aiDirect);
     const mount = () => {
       const st = el("style"); st.textContent = css; document.head.append(st);
       const box = el("div", { id: "gx-user" });

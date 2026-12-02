@@ -975,7 +975,7 @@ $("#ai-form").onsubmit = async e => {
   if(!AI.sample){ aiAdd("a err","AI asistent još nije uključen na ovom serveru."); return; }
   $("#ai-in").value=""; aiAdd("u", txt);
   AI.turns.push({role:"user", content:txt}); if(AI.turns.length>12) AI.turns = AI.turns.slice(-12); while(AI.turns.length && AI.turns[0].role!=="user") AI.turns.shift();
-  const bubble = aiAdd("a",(window.__gxAiManual?"Zahtev je poslat agentu. Na claude.ai → Scheduled tasks → „Gardex asistent“ klikni Run now – odgovor stiže za 1–2 min.":"Agent radi na tome… (obično 1–2 minuta)")); AI.busy=true; $("#ai-send").disabled=true; $("#ai-stop").hidden=false;
+  const bubble = aiAdd("a",(window.__gxAiManual?"Zahtev je poslat agentu. Na claude.ai → Scheduled tasks → „Gardex asistent“ klikni Run now – odgovor stiže za 1–2 min.":(window.__gxAiDirect?"Radim na tome…":"Agent radi na tome… (obično 1–2 minuta)"))); AI.busy=true; $("#ai-send").disabled=true; $("#ai-stop").hidden=false;
   AI.ctl = new AbortController();
   const input = [{role:"user", content: AI_RULES + "\n\nTRENUTNI PODACI:\n" + JSON.stringify(aiData()).slice(0,150000)}, ...AI.turns];
   try{
