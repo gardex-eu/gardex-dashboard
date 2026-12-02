@@ -461,6 +461,34 @@ function create({ store, auth, Auth, readBody, send, fail }) {
   setInterval(async () => { try { if (mxd.configured) { const r = await paySync(); if (r.marked?.length) console.log("Minimax plaćeno:", r.marked.join(", ")); } } catch (e) { console.error("Minimax paysync:", e.message); } }, 30 * 60 * 1000);
   setTimeout(() => paySync().catch(e => console.error("Minimax paysync:", e.message)), 90 * 1000);
 
+  /* ---------- jednokratni uvoz održavanja (Nemanja, Anoop, Arun, Goce) iz starog programa ---------- */
+  const ODR_IMPORT = [
+    { reg: "KPPZ-009", driver: "Nemanja", km: 299196, regExp: "2027-01-03", vigSI: "2027-11-02", log: [["2021-09-06", "Tehnički pregled vozila", 34], ["2026-01-03", "Tehnički pregled vozila · zavarovanje"], ["2026-11-02", "Vinjeta"]] },
+    { reg: "KPJK-315", driver: "Anoop", km: 7010, regExp: "2027-09-12", vigSI: "2027-01-15", log: [["2025-09-15", "Vinjeta"], ["2026-09-12", "Tehnički pregled vozila · zavarovanje"]] },
+    { reg: "KPBV-472", driver: "Arun", km: 477820, regExp: "2027-09-15", vigSI: "2027-01-15", log: [["2025-09-15", "Vinjeta"], ["2026-09-15", "Tehnički pregled vozila · zavarovanje"]] },
+    { reg: "KPGH-179", driver: "Goce", km: 291306, regExp: "2027-01-15", vigSI: "2027-08-13", log: [["2026-01-15", "Tehnički pregled vozila · zavarovanje"], ["2026-08-13", "Vinjeta"]] },
+  ];
+  function odrImport() {
+    const nk = v => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const vs = store.list("vehicles", { limit: 1000 }).docs, ops = [], res = [], done = [];
+    for (const r of ODR_IMPORT) {
+      if (getS("odrImp:" + r.reg)) { res.push(r.reg + " " + r.driver + ": već upisano " + getS("odrImp:" + r.reg)); continue; }
+      const d = vs.find(x => [x.data?.plate, x.data?.name].some(p => p && nk(p).includes(nk(r.reg)))) || vs.find(x => new RegExp("\\b" + r.driver + "\\b", "i").test([x.data?.driver, x.data?.name].join(" ")));
+      if (!d) { res.push(r.reg + " " + r.driver + ": vozilo nije nađeno"); continue; }
+      const v = d.data, sv = (v.services || []).filter(x => !String(x.id).startsWith("imp-"));
+      const add = r.log.map(([date, what, cost], i) => ({ id: "imp-" + nk(r.reg) + "-" + i, date, what, shop: "uvoz iz starog programa", ...(cost ? { cost } : {}) }));
+      const odo = (v.odo?.date || "") > "2026-12-02" ? v.odo : { km: r.km, date: "2026-12-02" };
+      ops.push({ op: "merge", path: "vehicles/" + d.id, data: { regExp: r.regExp, vigSI: r.vigSI, odo, services: sv.concat(add) } });
+      res.push(r.reg + " " + r.driver + " → " + (v.plate || v.name) + ": upisano"); done.push(r.reg);
+    }
+    if (ops.length) store.write(ops, "uvoz-odrzavanje");
+    const out = { at: new Date().toISOString(), res };
+    for (const r of done) setS("odrImp:" + r, out.at.slice(0, 10));
+    console.log("Uvoz održavanja:", res.join(" | "));
+    return out;
+  }
+  setTimeout(() => { try { odrImport(); } catch (e) { console.error("Uvoz održavanja:", e.message); } }, 5000);
+
   setTimeout(tick, 60 * 1000);
   setInterval(tick, 20 * 60 * 1000);
 
@@ -712,6 +740,7 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         if (!can(user, "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
         try { return send(res, 200, await paySync(user.email)); } catch (e) { return fail(res, 502, "tool_error", e.message); }
       }
+      if (m === "GET" && p === "/api/pg/odr-import") return send(res, 200, odrImport());
       if (m === "GET" && p === "/api/pg/minimax/test") {
         if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
         if (!mxd.configured) return send(res, 200, { ok: false, error: "MX_CLIENT_ID / MX_CLIENT_SECRET / MX_USERNAME / MX_PASSWORD nisu upisani u .env.pg" });
