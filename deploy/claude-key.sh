@@ -3,8 +3,8 @@
 # Pokretanje:  bash /opt/gardex-dashboard/deploy/claude-key.sh
 set -euo pipefail
 cd /opt/gardex-dashboard
-K=""; while [ -z "$K" ]; do read -rsp "Nalepite Claude API ključ (sk-ant-api…) i Enter: " K; echo; K="$(printf '%s' "$K" | tr -d '\r[:space:]')"; done
-case "$K" in sk-ant-api*) ;; *) echo "To ne liči na API ključ (treba da počinje sa sk-ant-api). Ništa nije upisano."; exit 1;; esac
+K=""; while [ -z "$K" ]; do read -rsp "Nalepite Claude API ključ (sk-ant-…) i Enter: " K; echo; K="$(printf '%s' "$K" | tr -d '\r[:space:]')"; done
+case "$K" in sk-ant-*) ;; *) echo "To ne liči na Claude API ključ (treba da počinje sa sk-ant-). Ništa nije upisano."; exit 1;; esac
 put() { local f="$1"; [ -f "$f" ] || return 0; local t; t=$(mktemp); grep -v '^ANTHROPIC_API_KEY=' "$f" > "$t" || true; { cat "$t"; echo "ANTHROPIC_API_KEY=$K"; } > "$f"; rm -f "$t"; chmod 600 "$f"; }
 put .env; echo "Gardex: upisano (${#K} znakova)."
 if [ -f .env.pg ]; then read -rp "Upisati isti ključ i za PLANET GLOBAL? (d/n): " A; case "$A" in d*|D*) put .env.pg; echo "PLANET GLOBAL: upisano.";; esac; fi
