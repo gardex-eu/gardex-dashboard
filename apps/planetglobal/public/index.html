@@ -1365,7 +1365,7 @@ function nextSrv(v) {
   const date = l?.nextDate || (l && N(v.srvMonths) ? addDays(l.date, Math.round(N(v.srvMonths) * 30.4)) : '');
   return {km, date};
 }
-const DOCS = [['regExp', 'Registracija'], ['vigSI', 'Vinjeta SI'], ['vigAT', 'Vinjeta AT']];
+const DOCS = [['regExp', 'Registracija'], ['vigSI', 'Vinjeta SI'], ['vigAT', 'Vinjeta AT'], ['tunAT', 'Tuneli AT']];
 function todos() {
   const out = [];
   for (const v of S.vehicles) {
@@ -1386,10 +1386,10 @@ function stDate(d) { const n = dLeft(d); if (n == null) return '<span class="pil
 function viewOdr() {
   if (!S.vehicles.length) return `<div class="top"><h1>Održavanje vozila</h1></div><div class="empty">Dodajte prvo vozilo na kartici Vozila i vozači.</div>`;
   return `<div class="top"><h1>Održavanje vozila</h1></div>${todoCard()}
-  <p class="note" style="margin:-8px 0 18px">Podsetnik se pojavi ${MT_DAYS} dana pre isteka registracije ili vinjete i ${num(MT_KM)} km pre servisa. Trenutna kilometraža se procenjuje: poslednje očitavanje + km tura posle tog datuma.</p>
+  <p class="note" style="margin:-8px 0 18px">Podsetnik se pojavi ${MT_DAYS} dana pre isteka registracije, vinjete ili tunela i ${num(MT_KM)} km pre servisa. Trenutna kilometraža se procenjuje: poslednje očitavanje + km tura posle tog datuma.</p>
   <div class="vcards">${S.vehicles.map(v => { const ns = nextSrv(v), cur = kmEst(v), sv = [...(v.services || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     return `<div class="card"><div class="top" style="margin-bottom:8px"><h2 style="margin:0">${esc(vLabel(v))} <small class="note" style="font-weight:400">${esc(v.driver || '')}${v.model ? ' · ' + esc(v.model) : ''}</small></h2><span style="display:flex;gap:8px;flex-wrap:wrap"><button data-medit="${esc(v.id)}">Izmeni podatke</button><button class="pri" data-msrv="${esc(v.id)}">+ Servis</button></span></div>
-    <div class="mt"><div><i>Registracija do</i><b>${esc(fd(v.regExp) || '—')}</b> ${stDate(v.regExp)}</div><div><i>Vinjeta SI do</i><b>${esc(fd(v.vigSI) || '—')}</b> ${stDate(v.vigSI)}</div><div><i>Vinjeta AT do</i><b>${esc(fd(v.vigAT) || '—')}</b> ${stDate(v.vigAT)}</div>
+    <div class="mt"><div><i>Registracija do</i><b>${esc(fd(v.regExp) || '—')}</b> ${stDate(v.regExp)}</div><div><i>Vinjeta SI do</i><b>${esc(fd(v.vigSI) || '—')}</b> ${stDate(v.vigSI)}</div><div><i>Vinjeta AT do</i><b>${esc(fd(v.vigAT) || '—')}</b> ${stDate(v.vigAT)}${v.vigATFrom ? `<small class="note" style="display:block;margin:0">od ${esc(fd(v.vigATFrom))}</small>` : ''}</div><div><i>Tuneli AT do</i><b>${esc(fd(v.tunAT) || '—')}</b> ${stDate(v.tunAT)}${v.tunATFrom ? `<small class="note" style="display:block;margin:0">od ${esc(fd(v.tunATFrom))}</small>` : ''}</div>
     <div><i>Kilometraža (procena)</i><b>${cur ? num(cur) + ' km' : '—'}</b>${v.odo?.km ? `<small class="note" style="display:block;margin:0">očitano ${num(v.odo.km)} km, ${esc(fd(v.odo.date))}</small>` : ''}</div>
     <div><i>Sledeći servis</i><b>${ns.km ? num(ns.km) + ' km' : '—'}</b>${ns.date ? `<small class="note" style="display:block;margin:0">ili do ${esc(fd(ns.date))}</small>` : ''}${ns.km && cur ? ` <span class="pill ${ns.km - cur < 0 ? 'late' : ns.km - cur <= MT_KM ? '' : 'ok'}">${ns.km - cur < 0 ? 'prekoračeno' : 'još ' + num(ns.km - cur) + ' km'}</span>` : ''}</div>
     <div><i>Interval servisa</i><b>${N(v.srvEvery) ? num(v.srvEvery) + ' km' : '—'}</b>${N(v.srvMonths) ? `<small class="note" style="display:block;margin:0">ili ${esc(v.srvMonths)} meseci</small>` : ''}</div></div>
@@ -1398,7 +1398,7 @@ function viewOdr() {
 function openMaint(id, focus) {
   const v = clone(vName(id)); if (!v) return;
   v.odo = v.odo || {};
-  const F = [['regExp', 'Registracija važi do', 'date'], ['vigSI', 'Slovenska vinjeta važi do', 'date'], ['vigAT', 'Austrijska vinjeta važi do', 'date'], ['odo.km', 'Trenutna kilometraža (km)', 'number'], ['odo.date', 'Datum očitavanja km', 'date'], ['srvEvery', 'Servis na svakih (km)', 'number'], ['srvMonths', 'ili na svakih (meseci)', 'number'], ['tankL', 'Rezervoar goriva (l)', 'number'], ['normL', 'Normalna potrošnja (l/100 km)', 'number']];
+  const F = [['regExp', 'Registracija važi do', 'date'], ['vigSI', 'Slovenska vinjeta važi do', 'date'], ['vigATFrom', 'Austrijska vinjeta važi od', 'date'], ['vigAT', 'Austrijska vinjeta važi do', 'date'], ['tunATFrom', 'Tuneli (AT) važe od', 'date'], ['tunAT', 'Tuneli (AT) važe do', 'date'], ['odo.km', 'Trenutna kilometraža (km)', 'number'], ['odo.date', 'Datum očitavanja km', 'date'], ['srvEvery', 'Servis na svakih (km)', 'number'], ['srvMonths', 'ili na svakih (meseci)', 'number'], ['tankL', 'Rezervoar goriva (l)', 'number'], ['normL', 'Normalna potrošnja (l/100 km)', 'number']];
   showOv(`<div class="mh"><h2>Održavanje · ${esc(vLabel(v))}</h2><button id="x" aria-label="Zatvori">✕</button></div><div class="fg" id="mf">${F.map(f => fieldHTML(f, v, false)).join('')}</div><p class="note">Kad upišete novu kilometražu, upišite i datum: procena dalje sabira km tura posle tog datuma.</p><div class="act"><button id="x2">Otkaži</button><button class="pri" id="ok">Sačuvaj</button></div>`);
   $('#x').onclick = $('#x2').onclick = hideOv;
   if (focus) $(`[data-p="${focus}"]`)?.focus();

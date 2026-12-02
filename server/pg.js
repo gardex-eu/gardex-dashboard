@@ -487,6 +487,31 @@ function create({ store, auth, Auth, readBody, send, fail }) {
     console.log("Uvoz održavanja:", res.join(" | "));
     return out;
   }
+  // 2. uvoz: austrijska vinjeta + tuneli, ispravke tablica (Nemanja → KPPZ009, Anoop → KPJK315)
+  const AT_IMPORT = [
+    { key: "KPPZ009", driver: "Nemanja", plate: "KPPZ009", vigATFrom: "2026-12-01", vigAT: "2028-01-31", tunATFrom: "2026-11-17", tunAT: "2027-11-16" },
+    { key: "KPTD695", vigATFrom: "2026-03-27", vigAT: "2027-01-31", tunATFrom: "2026-03-27", tunAT: "2027-03-26" },
+    { key: "KPGH179", driver: "Goce", vigATFrom: "2026-02-26", vigAT: "2027-01-31", tunATFrom: "2026-02-06", tunAT: "2027-02-05" },
+    { key: "KPJK315", driver: "Anoop", plate: "KPJK315", alt: "KPBV473", vigATFrom: "2026-02-06", vigAT: "2027-01-31", tunATFrom: "2026-02-06", tunAT: "2027-02-05" },
+    { key: "KPBV472", driver: "Arun", vigATFrom: "2026-02-06", vigAT: "2027-01-31", tunATFrom: "2026-02-06", tunAT: "2027-02-05" },
+  ];
+  function atImport() {
+    const nk = v => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const vs = store.list("vehicles", { limit: 1000 }).docs, ops = [], res = [];
+    for (const r of AT_IMPORT) {
+      if (getS("atImp:" + r.key)) { res.push(r.key + ": već upisano"); continue; }
+      const byPlate = k => vs.find(x => [x.data?.plate, x.data?.name].some(p => p && nk(p).includes(k)));
+      const d = (r.driver && vs.find(x => new RegExp("\\b" + r.driver + "\\b", "i").test([x.data?.driver, x.data?.name].join(" ")))) || byPlate(r.key) || (r.alt && byPlate(r.alt));
+      if (!d) { res.push(r.key + (r.driver ? " " + r.driver : "") + ": vozilo nije nađeno"); continue; }
+      const data = { vigATFrom: r.vigATFrom, vigAT: r.vigAT, tunATFrom: r.tunATFrom, tunAT: r.tunAT, ...(r.plate ? { plate: r.plate } : {}) };
+      ops.push({ op: "merge", path: "vehicles/" + d.id, data });
+      setS("atImp:" + r.key, "1"); res.push(r.key + " → " + (d.data.plate || d.data.name) + (d.data.driver ? " (" + d.data.driver + ")" : "") + ": upisano" + (r.plate && nk(d.data.plate) !== r.plate ? ", tablice → " + r.plate : ""));
+    }
+    if (ops.length) store.write(ops, "uvoz-at-vinjeta");
+    console.log("Uvoz AT vinjeta/tuneli:", res.join(" | "));
+    return res;
+  }
+  setTimeout(() => { try { atImport(); } catch (e) { console.error("Uvoz AT:", e.message); } }, 8000);
   setTimeout(() => { try { odrImport(); } catch (e) { console.error("Uvoz održavanja:", e.message); } }, 5000);
 
   setTimeout(tick, 60 * 1000);
@@ -740,7 +765,7 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         if (!can(user, "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
         try { return send(res, 200, await paySync(user.email)); } catch (e) { return fail(res, 502, "tool_error", e.message); }
       }
-      if (m === "GET" && p === "/api/pg/odr-import") return send(res, 200, odrImport());
+      if (m === "GET" && p === "/api/pg/odr-import") return send(res, 200, { odrzavanje: odrImport().res, austrija: atImport() });
       if (m === "GET" && p === "/api/pg/minimax/test") {
         if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
         if (!mxd.configured) return send(res, 200, { ok: false, error: "MX_CLIENT_ID / MX_CLIENT_SECRET / MX_USERNAME / MX_PASSWORD nisu upisani u .env.pg" });
