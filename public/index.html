@@ -630,7 +630,20 @@ function vPodesavanja(){
   </div><div class="acts" style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn p" type="submit">Sačuvaj</button></div></form></div>
   <div class="panel"><h3>Agenti i povezivanja</h3><div class="tw"><table><thead><tr><th>Veza</th><th>Status</th><th>Poslednji rad</th><th>Napomena</th></tr></thead><tbody>
     ${st("izvestaj","Jutarnji izveštaj (agent)")}${st("woo","WooCommerce porudžbine → Prodaja i lager")}${st("oglasi","Agent za oglase → Oglasi")}${st("pozivi","Call agent (ElevenLabs) → Pozivi")}${st("minimax","Minimax računi → Računi i uplate")}${st("meta","Meta reklame → Reklame")}${st("tiktok","TikTok reklame → Reklame")}${st("leadovi","Meta / TikTok / sajt upiti → Leadovi")}
-  </tbody></table></div><p class="note">Agenti upisuju status ovde posle svakog rada, pa odmah vidiš ako neka veza ne radi.</p></div>`;
+  </tbody></table></div><p class="note">Agenti upisuju status ovde posle svakog rada, pa odmah vidiš ako neka veza ne radi.</p></div>
+  <div class="panel" id="gm-panel"><h3>Gmail za slanje (računi, predračuni, ponude)</h3><div id="gm-st" class="sub">Proveravam…</div></div>`;
+}
+async function gmPanel(){
+  const el = $("#gm-st"); if(!el) return;
+  try{
+    const r = await fetch("/api/google/status", {credentials:"same-origin"}).then(x=>x.json());
+    if(!r.configured){ el.innerHTML = "Google pristup još nije podešen na serveru."; return; }
+    el.innerHTML = r.connected
+      ? `<span class="pill ok">Povezan</span> <b>${esc(r.email||"")}</b> – računi i predračuni sa sajta idu kupcu sa ove adrese, sa PDF-om u prilogu. <button class="btn s" id="gm-re">Poveži ponovo</button> <button class="btn s" id="gm-off">Prekini vezu</button>`
+      : `<span class="pill warn">Nije povezan</span> Računi i predračuni za sada idu kupcu kao napomena preko sajta. <a class="btn p s" href="/api/google/connect">Poveži Gmail (gardex@rene-group.com)</a>`;
+    const re=$("#gm-re"); if(re) re.onclick=()=>{ location.href="/api/google/connect"; };
+    const off=$("#gm-off"); if(off) off.onclick=async()=>{ if(!confirm("Prekinuti vezu sa Gmailom?")) return; await fetch("/api/google/disconnect",{method:"POST",headers:{"X-Gardex":"1","Content-Type":"application/json"},body:"{}",credentials:"same-origin"}); gmPanel(); };
+  }catch(_){ el.textContent = "Ne mogu da proverim status."; }
 }
 
 
@@ -1073,8 +1086,11 @@ function render(force){
   if(keep){ const el = document.getElementById(keep.id); if(el){ el.focus(); try{ if(keep.s!=null) el.setSelectionRange(keep.s,keep.s); }catch(_){} } }
   if(view==="pregled") barChart($("#ch-rev"), dayRows(revenueOn), "var(--accent)", rsd);
   if(view==="reklame") barChart($("#ch-ads"), dayRows(adsOn), "var(--warn)", rsd);
+  if(view==="podesavanja") gmPanel();
   badges();
 }
+// povratak sa Google prijave
+(function(){ const q=new URLSearchParams(location.search); if(q.get("gmail")){ setTimeout(()=>toast(q.get("gmail")==="ok"?"Gmail povezan: "+(q.get("e")||""):"Gmail nije povezan: "+(q.get("m")||"")), 800); history.replaceState(null,"",location.pathname+location.hash); } })();
 function badges(){
   const ol = openLeads().length, low = lowStock().length, op = S.orders.filter(o=>o.status==="nova").length;
   $("#b-leadovi").innerHTML = ol?`<span class="badge">${ol}</span>`:"";

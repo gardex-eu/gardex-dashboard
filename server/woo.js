@@ -29,7 +29,7 @@ const TAKES_STOCK = s => ["processing", "on-hold", "completed"].includes(s);
 const PAY = m => ({ bacs: "Uplata na račun (TRR)", cod: "Pouzeće", cheque: "Uplata na račun (TRR)" }[m] || (/stripe|paypal|ppcp|card|mollie|braintree|square|woocommerce_payments/i.test(m || "") ? "Kartica" : "Uplata na račun (TRR)"));
 const norm = v => String(v || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/g, "");
 
-function createWoo(store, mxRef) {
+function createWoo(store, mxRef, gmail) {
   let busy = false;
   const state = () => store.get("settings", "woo")?.data || {};
   const setState = d => store.write([{ op: "merge", path: "settings/woo", data: d }], "woo");
@@ -86,6 +86,30 @@ function createWoo(store, mxRef) {
     for (const d of store.list(col, { limit: 5000, where: [{ field: "tip", op: "==", value: tip }] }).docs) { const m = re.exec(d.data.broj || ""); if (m) mx = Math.max(mx, +m[1]); }
     return prefix + "-" + y + "-" + String(mx + 1).padStart(4, "0");
   }
+  // kupcu: mejl sa gardex@rene-group.com sa PDF-om u prilogu (ako je Gmail povezan), inače napomena preko WooCommerce-a
+  function mailText(o, tip, broj, link) {
+    const r = tip === "racun";
+    const subject = r ? `Račun ${broj} – naročilo ${o.broj} | Invoice ${broj} – order ${o.broj} · GARDEX` : `Predračun ${broj} – naročilo ${o.broj} | Pro-forma invoice ${broj} – order ${o.broj} · GARDEX`;
+    const body = r
+      ? `Spoštovani,\n\nhvala za vaš nakup na gardex.eu! V priponki vam pošiljamo račun št. ${broj} za naročilo ${o.broj}.\nO odpremi blaga vas bomo obvestili.\n\n—\n\nDear customer,\n\nthank you for your purchase at gardex.eu! Please find attached invoice no. ${broj} for order ${o.broj}.\nWe will let you know when your goods are shipped.\n\nLep pozdrav / Kind regards,\nGARDEX · RENE GROUP d.o.o.\ngardex@rene-group.com · gardex.eu`
+      : `Spoštovani,\n\nhvala za vaše naročilo na gardex.eu! V priponki vam pošiljamo predračun št. ${broj} za naročilo ${o.broj} s podatki za plačilo (TRR in sklic sta na predračunu).\nBlago pripravimo takoj po prejemu plačila.\n\n—\n\nDear customer,\n\nthank you for your order at gardex.eu! Please find attached pro-forma invoice no. ${broj} for order ${o.broj} with the payment details (IBAN and reference are on the document).\nWe will prepare your goods as soon as payment is received.\n\nLep pozdrav / Kind regards,\nGARDEX · RENE GROUP d.o.o.\ngardex@rene-group.com · gardex.eu`;
+    const note = r ? `Spoštovani, račun št. ${broj} za naročilo ${o.broj}: ${link}\n\nYour invoice no. ${broj} for order ${o.broj}: ${link}\n\nGARDEX · gardex@rene-group.com`
+      : `Spoštovani, predračun št. ${broj} za naročilo ${o.broj} (s podatki za plačilo): ${link}\nBlago pripravimo po prejemu plačila.\n\nYour pro-forma invoice no. ${broj} for order ${o.broj}: ${link}\nWe will prepare your goods once payment is received.\n\nGARDEX · gardex@rene-group.com`;
+    return { subject, body, note };
+  }
+  async function deliver(o, tip, broj, token, to) {
+    const pdf = token && store.get("pdfs", token)?.data;
+    const link = pubUrl() + "/d/" + token, t = mailText(o, tip, broj, link);
+    if (gmail && gmail.connected() && to && pdf) {
+      const r = await gmail.send({ to, subject: t.subject, body: t.body, attachments: [{ filename: pdf.name, mimeType: "application/pdf", content: pdf.data }] });
+      if (o.wooId) { try { await wc("POST", "orders/" + o.wooId + "/notes", { note: `${tip === "racun" ? "Račun" : "Predračun"} ${broj} poslan stranki na ${to} (iz ${r.from || "Gmail"}).`, customer_note: false }); } catch (_) {} }
+      return { via: "gmail", to };
+    }
+    if (!o.wooId) throw new Error("Gmail ni povezan, porudžbina nije sa sajta.");
+    await wc("POST", "orders/" + o.wooId + "/notes", { note: t.note, customer_note: true });
+    return { via: "woo", to };
+  }
+
   async function autoDocs(orderId, mx, who = "woo", force = false) {
     if (!mx || !mx.configured) return null;
     const d = store.get("orders", orderId); if (!d) return null;
@@ -111,13 +135,8 @@ function createWoo(store, mxRef) {
       }
       ops.push({ op: "merge", path: "orders/" + orderId, data: upd });
       store.write(ops, who);
-      // kupcu: WooCommerce šalje "napomenu za kupca" mejlom, sa sajta
-      if (r.pdf && pubUrl() && o.wooId) {
-        const link = pubUrl() + "/d/" + token;
-        const note = type === "R"
-          ? `Spoštovani, hvala za nakup! Račun št. ${r.number} za naročilo ${o.broj} si lahko prenesete tukaj: ${link}\n\nThank you for your purchase! Your invoice no. ${r.number} for order ${o.broj}: ${link}\n\nGARDEX · gardex@rene-group.com`
-          : `Spoštovani, hvala za naročilo! Predračun št. ${r.number} za naročilo ${o.broj} (s podatki za plačilo) si lahko prenesete tukaj: ${link}\nBlago pripravimo po prejemu plačila.\n\nThank you for your order! Your pro-forma invoice no. ${r.number} with payment details: ${link}\nWe will prepare your goods once payment is received.\n\nGARDEX · gardex@rene-group.com`;
-        try { await wc("POST", "orders/" + o.wooId + "/notes", { note, customer_note: true }); store.write([{ op: "merge", path: "orders/" + orderId, data: { dokPoslatAt: nowIso() } }], who); }
+      if (r.pdf) {
+        try { const dv = await deliver(o, tip, r.number, token, o.email); store.write([{ op: "merge", path: "orders/" + orderId, data: { dokPoslatAt: nowIso(), dokPoslatVia: dv.via } }], who); }
         catch (e) { store.write([{ op: "merge", path: "orders/" + orderId, data: { mxGreska: "Dokument napravljen, ali mejl kupcu nije poslat: " + e.message } }], who); }
       }
       return { ok: true, type, number: r.number };
@@ -132,13 +151,11 @@ function createWoo(store, mxRef) {
     const o = store.get("orders", orderId)?.data; if (!o || !o.wooId) return { ok: false, error: "Porudžbina nije sa sajta." };
     const docId = o.racunId && String(o.racunId).startsWith("mx-") ? o.racunId : o.predracunId;
     const d = docId && store.get("docs", docId)?.data; if (!d || !d.pdfToken) return { ok: false, error: "Nema Minimax dokumenta za slanje." };
-    const link = pubUrl() + "/d/" + d.pdfToken, r = d.tip === "racun";
-    const note = r ? `Spoštovani, račun št. ${d.broj} za naročilo ${o.broj}: ${link}\n\nYour invoice no. ${d.broj} for order ${o.broj}: ${link}\n\nGARDEX · gardex@rene-group.com`
-      : `Spoštovani, predračun št. ${d.broj} za naročilo ${o.broj} (s podatki za plačilo): ${link}\nBlago pripravimo po prejemu plačila.\n\nYour pro-forma invoice no. ${d.broj} for order ${o.broj}: ${link}\nWe will prepare your goods once payment is received.\n\nGARDEX · gardex@rene-group.com`;
-    const { j: w } = await wc("GET", "orders/" + o.wooId);
-    await wc("POST", "orders/" + o.wooId + "/notes", { note, customer_note: true });
-    store.write([{ op: "merge", path: "orders/" + orderId, data: { dokPoslatAt: nowIso(), email: w.billing?.email || o.email } }], who);
-    return { ok: true, to: w.billing?.email || "" };
+    let to = o.email;
+    if (o.wooId) { try { const { j: w } = await wc("GET", "orders/" + o.wooId); to = w.billing?.email || to; } catch (_) {} }
+    const dv = await deliver(o, d.tip, d.broj, d.pdfToken, to);
+    store.write([{ op: "merge", path: "orders/" + orderId, data: { dokPoslatAt: nowIso(), dokPoslatVia: dv.via, email: to, mxGreska: "" } }], who);
+    return { ok: true, to, via: dv.via };
   }
 
   async function sync(who = "woo") {

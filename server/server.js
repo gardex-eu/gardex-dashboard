@@ -12,6 +12,7 @@ const agentAi = require("./agent-ai");
 const claude = require("./claude-direct");
 const { createWoo } = require("./woo");
 const { createMinimax } = require("./minimax");
+const { createGmail } = require("./gmail");
 const APPCFG = require("./app-config");
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
@@ -143,6 +144,18 @@ async function route(req, res) {
     const own = path.join(APP_PUBLIC, p.slice(1));
     return serveFile(res, fs.existsSync(own) ? own : path.join(PUBLIC, p.slice(1)));
   }
+  // Google OAuth povratak (Gmail za slanje)
+  if (m === "GET" && p === "/oauth/google") {
+    let q;
+    try { const em = await gmail.callback(url); q = "gmail=ok&e=" + encodeURIComponent(em); } catch (e) { q = "gmail=err&m=" + encodeURIComponent(e.message); }
+    res.writeHead(302, { Location: "/?" + q + "#podesavanja" }); return res.end();
+  }
+  if (m === "GET" && p === "/api/google/connect") {
+    if (!user) { res.writeHead(302, { Location: "/login" }); return res.end(); }
+    if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
+    if (!gmail.configured()) return fail(res, 503, "not_configured", "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET nisu upisani u .env (pokreni deploy/google-gardex.sh)");
+    res.writeHead(302, { Location: gmail.startUrl(user.email) }); return res.end();
+  }
   if (m === "GET" && (p === "/" || p === "/index.html")) {
     if (!user) { res.writeHead(302, { Location: "/login" }); return res.end(); }
     return serveFile(res, path.join(APP_PUBLIC, "index.html"));
@@ -229,6 +242,11 @@ async function route(req, res) {
   if (p === "/api/woo/sync" && m === "POST") {
     if (!Auth.canDoc(user, "orders", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
     return send(res, 200, await woo.sync(user.email));
+  }
+  if (p === "/api/google/status" && m === "GET") return send(res, 200, { configured: gmail.configured(), connected: gmail.connected(), email: gmail.email() });
+  if (p === "/api/google/disconnect" && m === "POST") {
+    if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
+    gmail.disconnect(); return send(res, 200, { ok: true });
   }
   if (m === "POST" && p.startsWith("/api/woo/resend/")) {
     if (!Auth.canDoc(user, "orders", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
@@ -328,7 +346,8 @@ setTimeout(backupDaily, 60 * 1000);
 setInterval(backupDaily, 24 * 3600 * 1000);
 // WooCommerce: porudžbine sa gardex.eu na svakih 5 minuta
 const mxd = createMinimax(); // Minimax API (RENE GROUP) – MX_* u .env
-const woo = createWoo(store, mxd);
+const gmail = createGmail({ dataDir: DATA_DIR, publicUrl: (process.env.PUBLIC_URL || (process.env.DASHBOARD_DOMAIN ? "https://" + process.env.DASHBOARD_DOMAIN : "")).replace(/\/$/, "") });
+const woo = createWoo(store, mxd, gmail);
 if (woo.configured()) {
   const wooRun = () => woo.sync().then(r => { if (r.nove?.length || r.nazadNaSajt?.length) console.log("Woo:", JSON.stringify(r)); else if (!r.ok) console.error("Woo:", r.error); }).catch(e => console.error("Woo:", e.message));
   setTimeout(wooRun, 20 * 1000); setInterval(wooRun, 5 * 60 * 1000);
