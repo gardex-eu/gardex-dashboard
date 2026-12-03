@@ -39,6 +39,8 @@ function createMinimax() {
     }
     return raw ? { j, headers: r.headers } : j;
   }
+  // Location: .../customers/123?id=123 → 123
+  const idFromLoc = l => { const m = String(l || "").match(/\/(\d+)(?:[?#/]|$)/); return m ? Number(m[1]) : null; };
   const rows = j => (j && (j.Rows || j.rows)) || (Array.isArray(j) ? j : []);
 
   async function orgId() {
@@ -113,7 +115,7 @@ function createMinimax() {
       const body = { Name: a.Name, Address: a.Address || "-", PostalCode: a.PostalCode || "-", City: a.City || "-", Country: { ID: await country(cc) }, Currency: { ID: await currency("EUR") },
         VATIdentificationNumber: vat, TaxNumber: vat.replace(/^[A-Z]{2}/i, ""), SubjectToVAT: vat ? "D" : "N", EInvoiceIssuing: "N" };
       const r = await call("POST", await O("customers"), body, true);
-      const id = r.j?.CustomerId || r.j?.ID || (r.headers.get("location") || "").split("/").pop();
+      const id = r.j?.CustomerId || r.j?.ID || idFromLoc(r.headers.get("location"));
       if (!id) throw new MxErr("kupac nije registrovan");
       return { CustomerId: Number(id) || id };
     },
@@ -134,12 +136,13 @@ function createMinimax() {
         ...(pm ? { IssuedInvoicePaymentMethods: [{ PaymentMethod: { ID: pm }, Amount: Math.round(total * 100) / 100, AlreadyPaid: "N" }] } : {}),
       };
       const r = await call("POST", await O("issuedinvoices"), body, true);
-      const id = r.j?.IssuedInvoiceId || (r.headers.get("location") || "").split("/").pop();
+      const id = r.j?.IssuedInvoiceId || idFromLoc(r.headers.get("location"));
       if (!id) throw new MxErr("račun nije napravljen");
       const inv = await call("GET", await O("issuedinvoices/" + id));
       return { IssuedInvoiceId: inv.IssuedInvoiceId || Number(id), RowVersion: inv.RowVersion };
     },
     async mx_issue_invoice_pdf({ InvoiceId, RowVersion }) {
+      InvoiceId = parseInt(InvoiceId, 10) || InvoiceId;
       const rvNow = async () => (await call("GET", await O("issuedinvoices/" + InvoiceId))).RowVersion;
       const act = async name => call("PUT", await O(`issuedinvoices/${InvoiceId}/actions/${name}?rowVersion=${encodeURIComponent(await rvNow())}`));
       let j, first;
@@ -233,13 +236,13 @@ function createMinimax() {
       ...(pm ? { IssuedInvoicePaymentMethods: [{ PaymentMethod: { ID: pm }, Amount: Math.round(total * 100) / 100, AlreadyPaid: a.paid ? "D" : "N" }] } : {}),
     };
     body.Customer = { ID: Number(cust.CustomerId || cid) || cid, Name: cust.Name };
-    let id = a.existingId || null;
+    let id = parseInt(a.existingId, 10) || null;
     if (id) { try { await call("GET", await O("issuedinvoices/" + id)); } catch (_) { id = null; } }
     if (!id) {
       let r;
       try { r = await call("POST", await O("issuedinvoices"), body, true); }
       catch (e) { throw new MxErr(e.message + " (kupac ID " + body.Customer.ID + ")"); }
-      id = r.j?.IssuedInvoiceId || (r.headers.get("location") || "").split("/").pop();
+      id = r.j?.IssuedInvoiceId || idFromLoc(r.headers.get("location"));
       if (!id) throw new MxErr("dokument nije napravljen");
     }
     let pdf;
