@@ -40,7 +40,7 @@ function createMinimax() {
     return raw ? { j, headers: r.headers } : j;
   }
   // Location: .../customers/123?id=123 → 123
-  const idFromLoc = l => { const m = String(l || "").match(/\/(\d+)(?:[?#/]|$)/); return m ? Number(m[1]) : null; };
+  const idFromLoc = l => { const p = String(l || "").split(/[?#]/)[0].replace(/\/+$/, ""); const m = p.match(/\/(\d+)$/); return m ? Number(m[1]) : null; }; // poslednji segment, ne orgs/<id>
   const rows = j => (j && (j.Rows || j.rows)) || (Array.isArray(j) ? j : []);
 
   async function orgId() {
