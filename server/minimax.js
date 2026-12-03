@@ -140,8 +140,17 @@ function createMinimax() {
       return { IssuedInvoiceId: inv.IssuedInvoiceId || Number(id), RowVersion: inv.RowVersion };
     },
     async mx_issue_invoice_pdf({ InvoiceId, RowVersion }) {
-      let rv = RowVersion; if (!rv) rv = (await call("GET", await O("issuedinvoices/" + InvoiceId))).RowVersion;
-      const j = await call("PUT", await O(`issuedinvoices/${InvoiceId}/actions/issueAndGeneratepdf?rowVersion=${encodeURIComponent(rv)}`));
+      const rvNow = async () => (await call("GET", await O("issuedinvoices/" + InvoiceId))).RowVersion;
+      const act = async name => call("PUT", await O(`issuedinvoices/${InvoiceId}/actions/${name}?rowVersion=${encodeURIComponent(await rvNow())}`));
+      let j, first;
+      // 1) izdaj + PDF; 2) ako ne može: izdaj, pa PDF; 3) samo PDF (npr. već izdat)
+      try { j = await act("issueAndGeneratepdf"); }
+      catch (e) {
+        first = e;
+        try { const st = await call("GET", await O("issuedinvoices/" + InvoiceId)); if (st.Status !== "I") await act("issue"); } catch (e2) { if (!/izstavljen|issued/i.test(e2.message)) first = e2; }
+        try { j = await act("generatepdf"); } catch (e3) { throw new MxErr("izdavanje/PDF nije uspelo: " + (first?.message || e3.message)); }
+      }
+      void RowVersion;
       const inv = await call("GET", await O("issuedinvoices/" + InvoiceId)).catch(() => ({}));
       return { InvoiceNumber: inv.InvoiceNumber || j?.Data?.InvoiceNumber || String(InvoiceId), PdfBase64: j?.Data?.AttachmentData || "", FileName: j?.Data?.AttachmentFileName || "" };
     },
@@ -223,12 +232,18 @@ function createMinimax() {
       ...(pm ? { IssuedInvoicePaymentMethods: [{ PaymentMethod: { ID: pm }, Amount: Math.round(total * 100) / 100, AlreadyPaid: a.paid ? "D" : "N" }] } : {}),
     };
     body.Customer = { ID: Number(cust.CustomerId || cid) || cid, Name: cust.Name };
-    let r;
-    try { r = await call("POST", await O("issuedinvoices"), body, true); }
-    catch (e) { throw new MxErr(e.message + " (kupac ID " + body.Customer.ID + ")"); }
-    const id = r.j?.IssuedInvoiceId || (r.headers.get("location") || "").split("/").pop();
-    if (!id) throw new MxErr("dokument nije napravljen");
-    const pdf = await tools.mx_issue_invoice_pdf({ InvoiceId: id });
+    let id = a.existingId || null;
+    if (id) { try { await call("GET", await O("issuedinvoices/" + id)); } catch (_) { id = null; } }
+    if (!id) {
+      let r;
+      try { r = await call("POST", await O("issuedinvoices"), body, true); }
+      catch (e) { throw new MxErr(e.message + " (kupac ID " + body.Customer.ID + ")"); }
+      id = r.j?.IssuedInvoiceId || (r.headers.get("location") || "").split("/").pop();
+      if (!id) throw new MxErr("dokument nije napravljen");
+    }
+    let pdf;
+    try { pdf = await tools.mx_issue_invoice_pdf({ InvoiceId: id }); }
+    catch (e) { const er = new MxErr(e.message + " (dokument " + id + " je napravljen u Minimaxu kao osnutek)"); er.draftId = id; throw er; }
     return { id: Number(id) || id, number: pdf.InvoiceNumber, pdf: pdf.PdfBase64, fileName: pdf.FileName, kind, vatPercent: vat.percent, total: Math.round(total * 100) / 100 };
   }
 

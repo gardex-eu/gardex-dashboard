@@ -97,13 +97,13 @@ function createWoo(store, mxRef) {
     try {
       const rows = (o.stavke || []).filter(x => x.kol > 0 && (x.bruto || x.cena)).map(x => ({ name: x.wooNaziv || x.naziv, qty: x.kol, gross: x.bruto != null ? x.bruto : x.cena * x.kol, net: x.neto, unit: x.jedinica }));
       if (!rows.length) throw new Error("porudžbina nema stavki sa cenom");
-      const r = await mx.sale({ type, name: o.kupacFirma || o.kupac, address: o.ulica || o.adresa, postal: o.posta, city: o.mesto, country: o.drzava, vatId: o.pib, email: o.email, rows, paid: card, date: o.datum, note: "Naročilo / Order " + o.broj, dueDays: 8 });
+      const r = await mx.sale({ type, name: o.kupacFirma || o.kupac, address: o.ulica || o.adresa, postal: o.posta, city: o.mesto, country: o.drzava, vatId: o.pib, email: o.email, rows, paid: card, date: o.datum, note: "Naročilo / Order " + o.broj, dueDays: 8, existingId: o.mxDraftId || null });
       const token = crypto.randomBytes(18).toString("base64url");
       const ops = [];
       if (r.pdf) ops.push({ op: "set", path: "pdfs/" + token, data: { name: (type === "R" ? "Racun-" : "Predracun-") + r.number + ".pdf", data: r.pdf, createdAt: nowIso(), orderId } });
       const tip = type === "R" ? "racun" : "predracun", docId = "mx-" + r.id;
       ops.push({ op: "set", path: "docs/" + docId, data: { tip, izvor: "minimax", broj: r.number, datum: nowIso(), orderId, orderBroj: o.broj, kupac: { ime: o.kupac, adresa: o.adresa || "", tel: o.telefon || "", pib: o.pib || "" }, stavke: o.stavke || [], ukupno: r.total, placeno: card, placenoAt: card ? nowIso() : "", ddv: r.kind + " " + r.vatPercent + " %", pdfToken: r.pdf ? token : "" } });
-      const upd = type === "R" ? { racunId: docId, racunBroj: r.number, mxGreska: "" } : { predracunId: docId, predracunBroj: r.number, mxGreska: "" };
+      const upd = type === "R" ? { racunId: docId, racunBroj: r.number, mxGreska: "", mxDraftId: "" } : { predracunId: docId, predracunBroj: r.number, mxGreska: "", mxDraftId: "" };
       if (type === "R" && !o.otpremnicaBroj) {
         const f = store.get("settings", "firma")?.data || {}, broj = nextNo("docs", "dobavnica", "D"), did = "dob-" + orderId;
         ops.push({ op: "set", path: "docs/" + did, data: { tip: "dobavnica", broj, datum: nowIso(), orderId, orderBroj: o.broj, kupac: { ime: o.kupac, adresa: o.adresa || "", tel: o.telefon || "", pib: o.pib || "" }, stavke: o.stavke || [], napomena: o.napomena || "", firma: { ...f } } });
@@ -122,7 +122,7 @@ function createWoo(store, mxRef) {
       }
       return { ok: true, type, number: r.number };
     } catch (e) {
-      store.write([{ op: "merge", path: "orders/" + orderId, data: { mxGreska: "Minimax: " + e.message, mxGreskaAt: nowIso() } }], who);
+      store.write([{ op: "merge", path: "orders/" + orderId, data: { mxGreska: "Minimax: " + e.message, mxGreskaAt: nowIso(), ...(e.draftId ? { mxDraftId: e.draftId } : {}) } }], who);
       return { ok: false, error: e.message };
     }
   }
