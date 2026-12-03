@@ -152,7 +152,8 @@ function createMinimax() {
       }
       void RowVersion;
       const inv = await call("GET", await O("issuedinvoices/" + InvoiceId)).catch(() => ({}));
-      return { InvoiceNumber: inv.InvoiceNumber || j?.Data?.InvoiceNumber || String(InvoiceId), PdfBase64: j?.Data?.AttachmentData || "", FileName: j?.Data?.AttachmentFileName || "" };
+      const num = inv.InvoiceNumber != null ? (inv.Year && !String(inv.InvoiceNumber).includes("-") ? inv.Year + "-" + inv.InvoiceNumber : String(inv.InvoiceNumber)) : (j?.Data?.InvoiceNumber || String(InvoiceId));
+      return { InvoiceNumber: num, PdfBase64: j?.Data?.AttachmentData || "", FileName: j?.Data?.AttachmentFileName || "" };
     },
   };
 
