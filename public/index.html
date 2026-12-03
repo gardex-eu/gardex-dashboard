@@ -404,7 +404,7 @@ function vProdaja(){
     <td class="sub">${esc((o.stavke||[]).map(s=>nf2.format(num(s.kol))+"× "+s.naziv).join(", "))}</td>
     <td class="n">${rsd(o.ukupno)}</td>
     <td>${sel(Object.entries(STATUS_O).map(([k,v])=>[k,v[0]]), o.status, `class="inl" data-ost="${esc(o.id)}"`)}</td>
-    <td><div class="row">${o.racunBroj?`<button class="btn s" data-act="openDoc" data-id="${esc(o.racunId)}">${esc(o.racunBroj)}${o.placeno?"":" · čeka uplatu"}</button>`:(o.status!=="otkazana"?`<button class="btn s" data-act="mxInv" data-id="${esc(o.id)}">Minimax račun</button>`:"")}
+    <td><div class="row">${o.mxGreska?`<span class="pill bad" title="${esc(o.mxGreska)}">Minimax greška</span> <button class="btn s" data-act="mxRetry" data-id="${esc(o.id)}" title="${esc(o.mxGreska)}">Pokušaj ponovo</button>`:""}${o.predracunBroj&&!o.racunBroj?`<button class="btn s" data-act="openDoc" data-id="${esc(o.predracunId)}">Predračun ${esc(o.predracunBroj)}</button>`:""}${o.racunBroj?`<button class="btn s" data-act="openDoc" data-id="${esc(o.racunId)}">${esc(o.racunBroj)}${o.placeno?"":" · čeka uplatu"}</button>`:(o.status!=="otkazana"?`<button class="btn s" data-act="mxInv" data-id="${esc(o.id)}">Minimax račun</button>`:"")}
       ${o.otpremnicaBroj?`<button class="btn s" data-act="openDoc" data-id="${esc(o.otpremnicaId)}">${esc(o.otpremnicaBroj)}</button>`:(o.status!=="otkazana"?`<button class="btn s" data-act="mkDoc" data-tip="dobavnica" data-id="${esc(o.id)}">Dobavnica</button>`:"")}</div></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Nema porudžbina za ovaj filter.</div>`;
   return h + `</div>`;
 }
@@ -1245,6 +1245,7 @@ function docHtml(d){
 }
 function openDoc(id, fallback){
   const d = S.docs.find(x=>x.id===id) || fallback; if(!d) return;
+  if(d.pdfToken && (d.tip==="racun"||d.tip==="predracun")){ window.open("/d/"+d.pdfToken, "_blank", "noopener"); return; }
   if(d.tip==="racun"){
     modal(`<h2>Račun ${esc(d.broj)}</h2><div class="fg"><div><div class="sub">Kupac</div><b>${esc(d.kupac&&d.kupac.ime)}</b></div><div><div class="sub">Datum</div>${esc(fdate(d.datum))}</div><div><div class="sub">Iznos</div><b>${rsd(d.ukupno)}</b></div><div><div class="sub">Uplata</div>${d.placeno?'<span class="pill ok">Plaćeno</span>':'<span class="pill warn">Čeka uplatu</span>'}</div></div>
     <p class="note">Porudžbina ${esc(d.orderBroj||"")}. Original i PDF računa su u Minimaxu.</p>
@@ -1288,6 +1289,7 @@ document.addEventListener("click", async e => {
   else if(a==="mkDoc"){ b.disabled=true; await makeDoc(id, b.dataset.tip); }
   else if(a==="openDoc") openDoc(id);
   else if(a==="mxInv") mxForm(id);
+  else if(a==="mxRetry"){ b.disabled=true; b.textContent="Pravim…"; try{ const r = await fetch("/api/woo/docs/"+encodeURIComponent(id), {method:"POST", headers:{"X-Gardex":"1","Content-Type":"application/json"}, body:"{}", credentials:"same-origin"}).then(x=>x.json()); toast(r.ok ? (r.type==="R"?"Račun ":"Predračun ")+r.number+" napravljen i poslat kupcu." : "Minimax: "+(r.error||r.message||"greška")); }catch(_){ toast("Server nije dostupan."); } b.disabled=false; b.textContent="Pokušaj ponovo"; }
   else if(a==="paid"){ const d=S.docs.find(x=>x.id===id); save(async()=>{ await db.doc("docs/"+id).update({placeno:true, placenoAt:nowIso()}); if(d&&d.orderId) await db.doc("orders/"+d.orderId).update({placeno:true}); }, "Označeno kao plaćeno").then(ok=>{ if(ok) closeModal(); }); }
   else if(a==="dlDoc") dlDoc();
   else if(a==="csv") csv();

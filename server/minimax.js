@@ -45,7 +45,8 @@ function createMinimax() {
     if (org) return org;
     const list = rows(await call("GET", "currentuser/orgs"));
     if (!list.length) throw new MxErr("API korisnik nema pristup nijednoj organizaciji (Minimax → Moj profil → pravice za API).");
-    const pick = list.find(o => /planet/i.test(o.Organisation?.Name || o.Name || "")) || list[0];
+    const re = new RegExp(E.MX_ORG_MATCH || "planet", "i");
+    const pick = list.find(o => re.test(o.Organisation?.Name || o.Name || "")) || list[0];
     org = String(pick.Organisation?.ID || pick.OrganisationId || pick.ID);
     return org;
   }
@@ -172,7 +173,60 @@ function createMinimax() {
     return out;
   }
 
-  return { configured, tools, test, paidSince, reset: () => { cache = {}; } };
+  /* ---- prodaja (Gardex sajt): račun ili predračun sa pravilima za DDV ----
+     kind: SI (22 %), EUB (firma iz EU sa ID za DDV → 0 %), OSS (fizičko lice iz EU → DDV te države), EX (izvan EU → 0 %) */
+  const EU = "AT BE BG HR CY CZ DK EE FI FR DE GR EL HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE".split(" ");
+  function saleKind(cc, vatId) {
+    cc = String(cc || "SI").toUpperCase();
+    if (cc === "SI") return "SI";
+    if (!EU.includes(cc)) return "EX";
+    return vatId ? "EUB" : "OSS";
+  }
+  async function saleVat(kind, cc) {
+    const list = await vatList(), pct = v => Number(v.Percent ?? v.VatPercent ?? v.Rate ?? NaN), code = c => list.find(x => String(x.Code).toUpperCase() === c);
+    if (kind === "SI") { const v = code((E.MX_VAT_SI || "S").toUpperCase()) || list.find(x => pct(x) === 22); if (v) return { id: v.VatRateId || v.ID, percent: pct(v) }; }
+    if (kind === "EUB") { const v = code((E.MX_VAT_EUB || "O").toUpperCase()); if (v) return { id: v.VatRateId || v.ID, percent: pct(v) }; }
+    if (kind === "EX") { const v = code((E.MX_VAT_EX || "O").toUpperCase()); if (v) return { id: v.VatRateId || v.ID, percent: pct(v) }; }
+    if (kind === "OSS") {
+      const cid = await country(cc).catch(() => null);
+      const mine = list.filter(x => { const c = x.Country || {}; return (cid && String(c.ID) === String(cid)) || String(c.Name || c.Code || x.CountryCode || "").toUpperCase() === cc; }).filter(x => pct(x) > 0);
+      if (mine.length) { const v = mine.sort((a, b) => pct(b) - pct(a))[0]; return { id: v.VatRateId || v.ID, percent: pct(v) }; }
+      throw new MxErr(`u Minimaxu nema stopnje DDV za ${cc} (OSS). Uključite OSS / stopnje za tu državu u Minimaxu, ili izdajte račun ručno.`);
+    }
+    throw new MxErr("ne nalazim stopnju DDV (" + kind + "). Dostupne: " + list.map(x => `${x.Code} (${pct(x)} %)`).join(", "));
+  }
+  async function sale(a) {
+    const cc = String(a.country || "SI").toUpperCase(), vatId = String(a.vatId || "").replace(/\s/g, ""), kind = saleKind(cc, vatId);
+    let cid = (await tools.mx_find_customer({ search: vatId || a.name })).CustomerId;
+    if (cid && !vatId) { const c = await call("GET", await O("customers/" + cid)).catch(() => null); if (!c || String(c.Address || "").trim().toLowerCase() !== String(a.address || "").trim().toLowerCase()) cid = null; }
+    if (!cid) cid = (await tools.mx_create_customer({ Name: a.name, Address: a.address, PostalCode: a.postal, City: a.city, CountryCode: cc, VATNumber: kind === "EUB" || kind === "SI" ? vatId : "" })).CustomerId;
+    const vat = await saleVat(kind, cc);
+    const [it, tpl, pm, cur] = await Promise.all([item(), templates(), payMethod(), currency("EUR")]);
+    const cust = await call("GET", await O("customers/" + cid));
+    let cName = cust.CountryName || ""; if (!cName && cust.Country?.ID) { try { const c = await call("GET", await O("countries/" + cust.Country.ID)); cName = c.Name || c.Code || ""; } catch (_) {} }
+    // cena: bruto koju je kupac platio → neto po stopnji DDV (firma iz EU / izvan EU: neto sa sajta)
+    const rows = a.rows.map((r, i) => {
+      const net = vat.percent > 0 ? (Number(r.gross) || 0) / (1 + vat.percent / 100) : (r.net != null ? Number(r.net) : Number(r.gross) || 0);
+      return { RowNumber: i + 1, Item: { ID: it.id }, ItemName: String(r.name).slice(0, 250), Description: String(r.name), Quantity: Number(r.qty) || 1, UnitOfMeasurement: r.unit || it.unit, Price: Math.round(net / (Number(r.qty) || 1) * 10000) / 10000, VatRate: { ID: vat.id }, VATPercent: vat.percent };
+    });
+    const total = rows.reduce((s, r) => s + r.Price * r.Quantity, 0) * (1 + vat.percent / 100);
+    const note = [a.note || "", kind === "EUB" ? "Oproščeno DDV po 1. tč. 46. člena ZDDV-1 – dobava blaga v drugo državo članico. / VAT exempt intra-Community supply (Art. 138 Directive 2006/112/EC)." : kind === "EX" ? "Izvoz – oproščeno DDV. / Export – VAT exempt." : ""].filter(Boolean).join("\n");
+    const day = (a.date || new Date().toISOString()).slice(0, 10) + "T00:00:00", due = new Date(Date.now() + (a.dueDays ?? 8) * 864e5).toISOString().slice(0, 10) + "T00:00:00";
+    const body = {
+      InvoiceType: a.type === "P" ? "P" : "R", Customer: { ID: cid }, Currency: { ID: cur }, DateIssued: day, DateTransaction: day, DateTransactionFrom: day, DateDue: a.type === "P" ? due : (a.paid ? day : due),
+      AddresseeName: cust.Name, AddresseeAddress: cust.Address, AddresseePostalCode: cust.PostalCode, AddresseeCity: cust.City, AddresseeCountry: { ID: cust.Country?.ID }, AddresseeCountryName: cName,
+      IssuedInvoiceReportTemplate: { ID: tpl.ir }, ...(tpl.dn ? { DeliveryNoteReportTemplate: { ID: tpl.dn } } : {}),
+      PricesOnInvoice: "N", RecurringInvoice: "N", Notes: note, IssuedInvoiceRows: rows,
+      ...(pm ? { IssuedInvoicePaymentMethods: [{ PaymentMethod: { ID: pm }, Amount: Math.round(total * 100) / 100, AlreadyPaid: a.paid ? "D" : "N" }] } : {}),
+    };
+    const r = await call("POST", await O("issuedinvoices"), body, true);
+    const id = r.j?.IssuedInvoiceId || (r.headers.get("location") || "").split("/").pop();
+    if (!id) throw new MxErr("dokument nije napravljen");
+    const pdf = await tools.mx_issue_invoice_pdf({ InvoiceId: id });
+    return { id: Number(id) || id, number: pdf.InvoiceNumber, pdf: pdf.PdfBase64, fileName: pdf.FileName, kind, vatPercent: vat.percent, total: Math.round(total * 100) / 100 };
+  }
+
+  return { configured, tools, test, paidSince, sale, saleKind, reset: () => { cache = {}; } };
 }
 
 module.exports = { createMinimax };

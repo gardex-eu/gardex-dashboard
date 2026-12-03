@@ -11,6 +11,7 @@ const { createAgentMcp } = require("./agent-mcp");
 const agentAi = require("./agent-ai");
 const claude = require("./claude-direct");
 const { createWoo } = require("./woo");
+const { createMinimax } = require("./minimax");
 const APPCFG = require("./app-config");
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
@@ -123,6 +124,15 @@ async function route(req, res) {
     return send(res, 200, out);
   }
 
+  // javni link za PDF računa/predračuna (kupac ga dobija mejlom); token je nasumičan
+  if (m === "GET" && /^\/d\/[A-Za-z0-9_-]{20,40}$/.test(p)) {
+    const d = store.get("pdfs", p.slice(3));
+    if (!d || !d.data.data) return fail(res, 404, "not_found", "Dokument ne postoji");
+    const buf = Buffer.from(d.data.data, "base64");
+    res.writeHead(200, { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${String(d.data.name || "dokument.pdf").replace(/[^\w.-]/g, "_")}"`, "Content-Length": buf.length, "Cache-Control": "private, max-age=3600", "X-Robots-Tag": "noindex" });
+    return res.end(buf);
+  }
+
   const sid = cookies(req).gsid;
   const user = auth.session(sid);
 
@@ -173,7 +183,7 @@ async function route(req, res) {
 
   if (p === "/api/me" && m === "GET") {
     if (pg) return send(res, 200, { ...user, app: APPCFG.name, driver: !!user.perms.driver, ...pg.status(user) });
-    return send(res, 200, { ...user, mcp: mcp.configured, woo: woo.configured(), ai: agentAi.enabled() || claude.configured(), aiAuto: agentAi.configured(), aiDirect: claude.configured() });
+    return send(res, 200, { ...user, mcp: mcp.configured, woo: woo.configured(), minimaxApi: mxd.configured, ai: agentAi.enabled() || claude.configured(), aiAuto: agentAi.configured(), aiDirect: claude.configured() });
   }
   if (p === "/api/me/password" && m === "POST") {
     const b = await readBody(req, 10000);
@@ -219,6 +229,16 @@ async function route(req, res) {
   if (p === "/api/woo/sync" && m === "POST") {
     if (!Auth.canDoc(user, "orders", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
     return send(res, 200, await woo.sync(user.email));
+  }
+  if (m === "POST" && p.startsWith("/api/woo/docs/")) {
+    if (!Auth.canDoc(user, "orders", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+    if (!mxd.configured) return fail(res, 503, "not_configured", "Minimax API nije podešen na serveru.");
+    return send(res, 200, (await woo.autoDocs(decodeURIComponent(p.slice("/api/woo/docs/".length)), user.email)) || { ok: false, error: "Za ovu porudžbinu se dokument ne pravi automatski." });
+  }
+  if (p === "/api/minimax/test" && m === "GET") {
+    if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
+    if (!mxd.configured) return send(res, 200, { ok: false, error: "MX_* nisu upisani u .env" });
+    mxd.reset(); return send(res, 200, await mxd.test());
   }
   if (p === "/api/woo/test" && m === "GET") {
     if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
@@ -303,7 +323,8 @@ function backupDaily() { try { console.log("Backup:", store.backup(path.join(DAT
 setTimeout(backupDaily, 60 * 1000);
 setInterval(backupDaily, 24 * 3600 * 1000);
 // WooCommerce: porudžbine sa gardex.eu na svakih 5 minuta
-const woo = createWoo(store);
+const mxd = createMinimax(); // Minimax API (RENE GROUP) – MX_* u .env
+const woo = createWoo(store, mxd);
 if (woo.configured()) {
   const wooRun = () => woo.sync().then(r => { if (r.nove?.length || r.nazadNaSajt?.length) console.log("Woo:", JSON.stringify(r)); else if (!r.ok) console.error("Woo:", r.error); }).catch(e => console.error("Woo:", e.message));
   setTimeout(wooRun, 20 * 1000); setInterval(wooRun, 5 * 60 * 1000);

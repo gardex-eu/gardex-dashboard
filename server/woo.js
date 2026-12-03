@@ -3,6 +3,7 @@
 //  - status iz dashboarda (Isporučena / Otkazana) → nazad na sajt (completed / cancelled)
 // Ključevi u .env (nikad u kodu): WOO_URL, WOO_KEY (ck_…), WOO_SECRET (cs_…)
 "use strict";
+const crypto = require("crypto");
 
 const E = process.env;
 const BASE = (E.WOO_URL || "https://gardex.eu").replace(/\/$/, "");
@@ -28,7 +29,7 @@ const TAKES_STOCK = s => ["processing", "on-hold", "completed"].includes(s);
 const PAY = m => ({ bacs: "Uplata na račun (TRR)", cod: "Pouzeće", cheque: "Uplata na račun (TRR)" }[m] || (/stripe|paypal|ppcp|card|mollie|braintree|square|woocommerce_payments/i.test(m || "") ? "Kartica" : "Uplata na račun (TRR)"));
 const norm = v => String(v || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/g, "");
 
-function createWoo(store) {
+function createWoo(store, mxRef) {
   let busy = false;
   const state = () => store.get("settings", "woo")?.data || {};
   const setState = d => store.write([{ op: "merge", path: "settings/woo", data: d }], "woo");
@@ -59,10 +60,10 @@ function createWoo(store) {
     const stavke = (w.line_items || []).map(li => {
       const p = matchProduct(prods, li);
       const kol = Number(li.quantity) || 0, bruto = (Number(li.total) || 0) + (Number(li.total_tax) || 0);
-      return { productId: p ? p.id : "", naziv: p ? p.data.naziv : li.name, wooNaziv: li.name, sku: li.sku || "", kol, cena: kol ? Math.round(bruto / kol * 100) / 100 : 0, jedinica: p?.data.jedinica || "kom" };
+      return { productId: p ? p.id : "", naziv: p ? p.data.naziv : li.name, wooNaziv: li.name, sku: li.sku || "", kol, cena: kol ? Math.round(bruto / kol * 100) / 100 : 0, bruto, neto: Number(li.total) || 0, jedinica: p?.data.jedinica || "kom" };
     });
     const ship = Number(w.shipping_total || 0) + Number(w.shipping_tax || 0);
-    if (ship > 0) stavke.push({ productId: "", naziv: "Dostava" + (w.shipping_lines?.[0]?.method_title ? " – " + w.shipping_lines[0].method_title : ""), kol: 1, cena: Math.round(ship * 100) / 100, jedinica: "kom" });
+    if (ship > 0) stavke.push({ productId: "", naziv: "Dostava" + (w.shipping_lines?.[0]?.method_title ? " – " + w.shipping_lines[0].method_title : ""), kol: 1, cena: Math.round(ship * 100) / 100, bruto: ship, neto: Number(w.shipping_total || 0), jedinica: "kom" });
     const meta = k => (w.meta_data || []).find(m => new RegExp(k, "i").test(m.key))?.value || "";
     return {
       broj: "WEB-" + w.number, datum: (w.date_created_gmt ? w.date_created_gmt + "Z" : w.date_created) || nowIso(),
@@ -72,8 +73,58 @@ function createWoo(store) {
       pib: String(meta("vat|davcn|ddv|tax_id|pib") || ""),
       kanal: "Sajt (WooCommerce)", placanje: PAY(w.payment_method), placanjeSajt: w.payment_method_title || "",
       placeno: !!w.date_paid, napomena: w.customer_note || "", stavke, ukupno: Number(w.total) || 0, valuta: w.currency || "EUR",
+      kupacFirma: b.company || "", drzava: (b.country || sh.country || "SI").toUpperCase(), ulica: [b.address_1, b.address_2].filter(Boolean).join(", "), posta: b.postcode || "", mesto: b.city || "", placanjeKod: w.payment_method || "",
       wooId: w.id, wooStatus: w.status, wooLink: BASE + "/wp-admin/post.php?post=" + w.id + "&action=edit", unosi: "sajt",
     };
+  }
+
+  /* ---- automatski Minimax: kartica + plaćeno → račun (+ dobavnica); TRR → predračun; kupcu link preko WooCommerce napomene ---- */
+  const isCard = o => /stripe|paypal|ppcp|card|mollie|braintree|square|woocommerce_payments|vivawallet|nlb|monri/i.test(o.placanjeKod || "");
+  const pubUrl = () => (E.PUBLIC_URL || (E.DASHBOARD_DOMAIN ? "https://" + E.DASHBOARD_DOMAIN : "")).replace(/\/$/, "");
+  function nextNo(col, tip, prefix) {
+    const y = new Date().getFullYear(), re = new RegExp("^" + prefix + "-" + y + "-(\\d+)$"); let mx = 0;
+    for (const d of store.list(col, { limit: 5000, where: [{ field: "tip", op: "==", value: tip }] }).docs) { const m = re.exec(d.data.broj || ""); if (m) mx = Math.max(mx, +m[1]); }
+    return prefix + "-" + y + "-" + String(mx + 1).padStart(4, "0");
+  }
+  async function autoDocs(orderId, mx, who = "woo", force = false) {
+    if (!mx || !mx.configured) return null;
+    const d = store.get("orders", orderId); if (!d) return null;
+    const o = d.data;
+    if (o.status === "otkazana" || o.racunBroj || (o.predracunBroj && !(isCard(o) && o.placeno))) return null;
+    const card = isCard(o) && o.placeno, trr = /bacs|cheque/i.test(o.placanjeKod || "");
+    if (!card && !trr && !force) return null;
+    const type = card ? "R" : "P";
+    try {
+      const rows = (o.stavke || []).filter(x => x.kol > 0 && (x.bruto || x.cena)).map(x => ({ name: x.wooNaziv || x.naziv, qty: x.kol, gross: x.bruto != null ? x.bruto : x.cena * x.kol, net: x.neto, unit: x.jedinica }));
+      if (!rows.length) throw new Error("porudžbina nema stavki sa cenom");
+      const r = await mx.sale({ type, name: o.kupacFirma || o.kupac, address: o.ulica || o.adresa, postal: o.posta, city: o.mesto, country: o.drzava, vatId: o.pib, email: o.email, rows, paid: card, date: o.datum, note: "Naročilo / Order " + o.broj, dueDays: 8 });
+      const token = crypto.randomBytes(18).toString("base64url");
+      const ops = [];
+      if (r.pdf) ops.push({ op: "set", path: "pdfs/" + token, data: { name: (type === "R" ? "Racun-" : "Predracun-") + r.number + ".pdf", data: r.pdf, createdAt: nowIso(), orderId } });
+      const tip = type === "R" ? "racun" : "predracun", docId = "mx-" + r.id;
+      ops.push({ op: "set", path: "docs/" + docId, data: { tip, izvor: "minimax", broj: r.number, datum: nowIso(), orderId, orderBroj: o.broj, kupac: { ime: o.kupac, adresa: o.adresa || "", tel: o.telefon || "", pib: o.pib || "" }, stavke: o.stavke || [], ukupno: r.total, placeno: card, placenoAt: card ? nowIso() : "", ddv: r.kind + " " + r.vatPercent + " %", pdfToken: r.pdf ? token : "" } });
+      const upd = type === "R" ? { racunId: docId, racunBroj: r.number, mxGreska: "" } : { predracunId: docId, predracunBroj: r.number, mxGreska: "" };
+      if (type === "R" && !o.otpremnicaBroj) {
+        const f = store.get("settings", "firma")?.data || {}, broj = nextNo("docs", "dobavnica", "D"), did = "dob-" + orderId;
+        ops.push({ op: "set", path: "docs/" + did, data: { tip: "dobavnica", broj, datum: nowIso(), orderId, orderBroj: o.broj, kupac: { ime: o.kupac, adresa: o.adresa || "", tel: o.telefon || "", pib: o.pib || "" }, stavke: o.stavke || [], napomena: o.napomena || "", firma: { ...f } } });
+        upd.otpremnicaId = did; upd.otpremnicaBroj = broj;
+      }
+      ops.push({ op: "merge", path: "orders/" + orderId, data: upd });
+      store.write(ops, who);
+      // kupcu: WooCommerce šalje "napomenu za kupca" mejlom, sa sajta
+      if (r.pdf && pubUrl() && o.wooId) {
+        const link = pubUrl() + "/d/" + token;
+        const note = type === "R"
+          ? `Spoštovani, hvala za nakup! Račun št. ${r.number} za naročilo ${o.broj} si lahko prenesete tukaj: ${link}\n\nThank you for your purchase! Your invoice no. ${r.number} for order ${o.broj}: ${link}\n\nGARDEX · gardex@rene-group.com`
+          : `Spoštovani, hvala za naročilo! Predračun št. ${r.number} za naročilo ${o.broj} (s podatki za plačilo) si lahko prenesete tukaj: ${link}\nBlago pripravimo po prejemu plačila.\n\nThank you for your order! Your pro-forma invoice no. ${r.number} with payment details: ${link}\nWe will prepare your goods once payment is received.\n\nGARDEX · gardex@rene-group.com`;
+        try { await wc("POST", "orders/" + o.wooId + "/notes", { note, customer_note: true }); store.write([{ op: "merge", path: "orders/" + orderId, data: { dokPoslatAt: nowIso() } }], who); }
+        catch (e) { store.write([{ op: "merge", path: "orders/" + orderId, data: { mxGreska: "Dokument napravljen, ali mejl kupcu nije poslat: " + e.message } }], who); }
+      }
+      return { ok: true, type, number: r.number };
+    } catch (e) {
+      store.write([{ op: "merge", path: "orders/" + orderId, data: { mxGreska: "Minimax: " + e.message, mxGreskaAt: nowIso() } }], who);
+      return { ok: false, error: e.message };
+    }
   }
 
   async function sync(who = "woo") {
@@ -97,6 +148,7 @@ function createWoo(store) {
             else if (first) { o.lagerSkinut = TAKES_STOCK(w.status) || w.status === "completed"; o.uvozBezLagera = true; }
             ops.unshift({ op: "set", path: "orders/" + id, data: o });
             res.nove.push(o.broj + " · " + o.kupac);
+            if (!first) res._auto = (res._auto || []).concat(id);
             for (const s of o.stavke) if (!s.productId && !/^Dostava/.test(s.naziv)) res.bezProizvoda.push(o.broj + ": " + s.naziv);
           } else if (cur.data.wooStatus !== w.status) {
             // status je promenjen na sajtu (ne diramo ručne izmene u dashboardu ako se sajt nije menjao)
@@ -108,12 +160,15 @@ function createWoo(store) {
             else if (fin !== "otkazana" && !o.lagerSkinut && TAKES_STOCK(w.status)) { stockOps(prods, o.stavke || [], -1, o.broj, ops); upd.lagerSkinut = true; }
             ops.unshift({ op: "merge", path: "orders/" + id, data: upd });
             res.izmenjene.push(o.broj + ": " + w.status);
+            if (w.date_paid && !o.racunBroj && isCard(o)) res._auto = (res._auto || []).concat(id);
           }
           for (let i = 0; i < ops.length; i += 150) store.write(ops.slice(i, i + 150), who);
           if (w.date_modified_gmt && w.date_modified_gmt + "Z" > (st.lastModified || "")) st.lastModified = w.date_modified_gmt + "Z";
         }
         if (page >= total) break;
       }
+      for (const id of res._auto || []) { const r = await autoDocs(id, mxRef, who); if (r) (res.dokumenti = res.dokumenti || []).push(id + ": " + (r.ok ? (r.type === "R" ? "račun " : "predračun ") + r.number : "GREŠKA " + r.error)); }
+      delete res._auto;
       // dashboard → sajt: Isporučena → completed, Otkazana → cancelled
       const mine = store.list("orders", { limit: 5000, where: [{ field: "kanal", op: "==", value: "Sajt (WooCommerce)" }] }).docs.filter(d => d.data.wooId);
       for (const d of mine) {
@@ -148,7 +203,7 @@ function createWoo(store) {
     } catch (e) { return { ok: false, error: e.message }; }
   }
 
-  return { configured, sync, test };
+  return { configured, sync, test, autoDocs: (id, who) => autoDocs(id, mxRef, who, true) };
 }
 
 module.exports = { createWoo };
