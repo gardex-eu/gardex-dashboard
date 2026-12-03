@@ -10,6 +10,7 @@ const { McpClient } = require("./mcp-client");
 const { createAgentMcp } = require("./agent-mcp");
 const agentAi = require("./agent-ai");
 const claude = require("./claude-direct");
+const { createWoo } = require("./woo");
 const APPCFG = require("./app-config");
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
@@ -172,7 +173,7 @@ async function route(req, res) {
 
   if (p === "/api/me" && m === "GET") {
     if (pg) return send(res, 200, { ...user, app: APPCFG.name, driver: !!user.perms.driver, ...pg.status(user) });
-    return send(res, 200, { ...user, mcp: mcp.configured, ai: agentAi.enabled() || claude.configured(), aiAuto: agentAi.configured(), aiDirect: claude.configured() });
+    return send(res, 200, { ...user, mcp: mcp.configured, woo: woo.configured(), ai: agentAi.enabled() || claude.configured(), aiAuto: agentAi.configured(), aiDirect: claude.configured() });
   }
   if (p === "/api/me/password" && m === "POST") {
     const b = await readBody(req, 10000);
@@ -215,6 +216,14 @@ async function route(req, res) {
     return;
   }
   if (pg && p.startsWith("/api/pg/")) return pg.route(req, res, p, m, user, url);
+  if (p === "/api/woo/sync" && m === "POST") {
+    if (!Auth.canDoc(user, "orders", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+    return send(res, 200, await woo.sync(user.email));
+  }
+  if (p === "/api/woo/test" && m === "GET") {
+    if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
+    return send(res, 200, await woo.test());
+  }
   if (m === "POST" && p === "/api/ai/direct") {
     if (!claude.configured()) return fail(res, 503, "not_configured", "Claude API ključ nije upisan na serveru.");
     let b; try { b = await readBody(req, 4 * 1024 * 1024); } catch (e) { return storeErr(res, e); }
@@ -293,5 +302,11 @@ server.listen(PORT, () => console.log(`${APPCFG.title} radi na portu ${PORT}`));
 function backupDaily() { try { console.log("Backup:", store.backup(path.join(DATA_DIR, "backups"))); } catch (e) { console.error("Backup nije uspeo:", e.message); } agentAi.cleanup(store); }
 setTimeout(backupDaily, 60 * 1000);
 setInterval(backupDaily, 24 * 3600 * 1000);
+// WooCommerce: porudžbine sa gardex.eu na svakih 5 minuta
+const woo = createWoo(store);
+if (woo.configured()) {
+  const wooRun = () => woo.sync().then(r => { if (r.nove?.length || r.nazadNaSajt?.length) console.log("Woo:", JSON.stringify(r)); else if (!r.ok) console.error("Woo:", r.error); }).catch(e => console.error("Woo:", e.message));
+  setTimeout(wooRun, 20 * 1000); setInterval(wooRun, 5 * 60 * 1000);
+}
 
 for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { server.close(); try { store.db.close(); } catch (_) {} process.exit(0); });
