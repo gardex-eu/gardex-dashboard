@@ -127,6 +127,20 @@ function createWoo(store, mxRef) {
     }
   }
 
+  // ponovo pošalji kupcu link do računa/predračuna (na mejl koji je SADA na porudžbini na sajtu)
+  async function resend(orderId, who) {
+    const o = store.get("orders", orderId)?.data; if (!o || !o.wooId) return { ok: false, error: "Porudžbina nije sa sajta." };
+    const docId = o.racunId && String(o.racunId).startsWith("mx-") ? o.racunId : o.predracunId;
+    const d = docId && store.get("docs", docId)?.data; if (!d || !d.pdfToken) return { ok: false, error: "Nema Minimax dokumenta za slanje." };
+    const link = pubUrl() + "/d/" + d.pdfToken, r = d.tip === "racun";
+    const note = r ? `Spoštovani, račun št. ${d.broj} za naročilo ${o.broj}: ${link}\n\nYour invoice no. ${d.broj} for order ${o.broj}: ${link}\n\nGARDEX · gardex@rene-group.com`
+      : `Spoštovani, predračun št. ${d.broj} za naročilo ${o.broj} (s podatki za plačilo): ${link}\nBlago pripravimo po prejemu plačila.\n\nYour pro-forma invoice no. ${d.broj} for order ${o.broj}: ${link}\nWe will prepare your goods once payment is received.\n\nGARDEX · gardex@rene-group.com`;
+    const { j: w } = await wc("GET", "orders/" + o.wooId);
+    await wc("POST", "orders/" + o.wooId + "/notes", { note, customer_note: true });
+    store.write([{ op: "merge", path: "orders/" + orderId, data: { dokPoslatAt: nowIso(), email: w.billing?.email || o.email } }], who);
+    return { ok: true, to: w.billing?.email || "" };
+  }
+
   async function sync(who = "woo") {
     if (!configured()) return { ok: false, error: "WooCommerce ključevi nisu upisani na serveru." };
     if (busy) return { ok: false, error: "Sinhronizacija je već u toku." };
@@ -203,7 +217,7 @@ function createWoo(store, mxRef) {
     } catch (e) { return { ok: false, error: e.message }; }
   }
 
-  return { configured, sync, test, autoDocs: (id, who) => autoDocs(id, mxRef, who, true) };
+  return { configured, sync, test, resend, autoDocs: (id, who) => autoDocs(id, mxRef, who, true) };
 }
 
 module.exports = { createWoo };

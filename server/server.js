@@ -230,6 +230,10 @@ async function route(req, res) {
     if (!Auth.canDoc(user, "orders", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
     return send(res, 200, await woo.sync(user.email));
   }
+  if (m === "POST" && p.startsWith("/api/woo/resend/")) {
+    if (!Auth.canDoc(user, "orders", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+    try { return send(res, 200, await woo.resend(decodeURIComponent(p.slice("/api/woo/resend/".length)), user.email)); } catch (e) { return send(res, 200, { ok: false, error: e.message }); }
+  }
   if (m === "POST" && p.startsWith("/api/woo/docs/")) {
     if (!Auth.canDoc(user, "orders", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
     if (!mxd.configured) return fail(res, 503, "not_configured", "Minimax API nije podešen na serveru.");
