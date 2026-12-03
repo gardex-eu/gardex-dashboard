@@ -96,6 +96,8 @@ function createMinimax() {
     return p ? p.PaymentMethodId || p.ID : null;
   });
 
+  // "Če je država naslovnika domača država, potem se naziv države ne vnaša"
+  const isHome = c => { const n = String(c.CountryName || c.Country?.Name || c.Country?.Code || "").toUpperCase(); return n === "SI" || /SLOVENIJ/.test(n) || String(c.Country?.ID || "") === String(cache.home || "_"); };
   const day = d => (d ? String(d).slice(0, 10) : new Date().toISOString().slice(0, 10)) + "T00:00:00";
 
   const tools = {
@@ -126,7 +128,7 @@ function createMinimax() {
       const body = {
         InvoiceType: "R", Customer: { ID: Number(a.CustomerId) || a.CustomerId }, Currency: { ID: cur },
         DateIssued: day(a.DateIssued), DateTransaction: day(a.DateTransaction || a.DateIssued), DateTransactionFrom: day(a.DateTransaction || a.DateIssued), DateDue: day(a.DateDue || a.DateIssued),
-        AddresseeName: cust.Name, AddresseeAddress: cust.Address, AddresseePostalCode: cust.PostalCode, AddresseeCity: cust.City, AddresseeCountry: { ID: cust.Country?.ID }, AddresseeCountryName: cName,
+        AddresseeName: cust.Name, AddresseeAddress: cust.Address, AddresseePostalCode: cust.PostalCode, AddresseeCity: cust.City, AddresseeCountry: { ID: cust.Country?.ID }, ...(isHome(cust) ? {} : { AddresseeCountryName: cName }),
         IssuedInvoiceReportTemplate: { ID: tpl.ir }, ...(tpl.dn ? { DeliveryNoteReportTemplate: { ID: tpl.dn } } : {}),
         PricesOnInvoice: "N", RecurringInvoice: "N", Notes: a.Note || "", IssuedInvoiceRows: rowsIn,
         ...(pm ? { IssuedInvoicePaymentMethods: [{ PaymentMethod: { ID: pm }, Amount: Math.round(total * 100) / 100, AlreadyPaid: "N" }] } : {}),
@@ -196,6 +198,7 @@ function createMinimax() {
     throw new MxErr("ne nalazim stopnju DDV (" + kind + "). Dostupne: " + list.map(x => `${x.Code} (${pct(x)} %)`).join(", "));
   }
   async function sale(a) {
+    try { cache.home = cache.home || await country("SI"); } catch (_) {}
     const cc = String(a.country || "SI").toUpperCase(), vatId = String(a.vatId || "").replace(/\s/g, ""), kind = saleKind(cc, vatId);
     let cid = (await tools.mx_find_customer({ search: vatId || a.name })).CustomerId;
     if (cid && !vatId) { const c = await call("GET", await O("customers/" + cid)).catch(() => null); if (!c || String(c.Address || "").trim().toLowerCase() !== String(a.address || "").trim().toLowerCase()) cid = null; }
@@ -214,12 +217,15 @@ function createMinimax() {
     const day = (a.date || new Date().toISOString()).slice(0, 10) + "T00:00:00", due = new Date(Date.now() + (a.dueDays ?? 8) * 864e5).toISOString().slice(0, 10) + "T00:00:00";
     const body = {
       InvoiceType: a.type === "P" ? "P" : "R", Customer: { ID: cid }, Currency: { ID: cur }, DateIssued: day, DateTransaction: day, DateTransactionFrom: day, DateDue: a.type === "P" ? due : (a.paid ? day : due),
-      AddresseeName: cust.Name, AddresseeAddress: cust.Address, AddresseePostalCode: cust.PostalCode, AddresseeCity: cust.City, AddresseeCountry: { ID: cust.Country?.ID }, AddresseeCountryName: cName,
+      AddresseeName: cust.Name, AddresseeAddress: cust.Address, AddresseePostalCode: cust.PostalCode, AddresseeCity: cust.City, AddresseeCountry: { ID: cust.Country?.ID }, ...(isHome(cust) ? {} : { AddresseeCountryName: cName }),
       IssuedInvoiceReportTemplate: { ID: tpl.ir }, ...(tpl.dn ? { DeliveryNoteReportTemplate: { ID: tpl.dn } } : {}),
       PricesOnInvoice: "N", RecurringInvoice: "N", Notes: note, IssuedInvoiceRows: rows,
       ...(pm ? { IssuedInvoicePaymentMethods: [{ PaymentMethod: { ID: pm }, Amount: Math.round(total * 100) / 100, AlreadyPaid: a.paid ? "D" : "N" }] } : {}),
     };
-    const r = await call("POST", await O("issuedinvoices"), body, true);
+    body.Customer = { ID: Number(cust.CustomerId || cid) || cid, Name: cust.Name };
+    let r;
+    try { r = await call("POST", await O("issuedinvoices"), body, true); }
+    catch (e) { throw new MxErr(e.message + " (kupac ID " + body.Customer.ID + ")"); }
     const id = r.j?.IssuedInvoiceId || (r.headers.get("location") || "").split("/").pop();
     if (!id) throw new MxErr("dokument nije napravljen");
     const pdf = await tools.mx_issue_invoice_pdf({ InvoiceId: id });
