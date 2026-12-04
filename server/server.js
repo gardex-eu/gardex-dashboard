@@ -141,6 +141,8 @@ async function route(req, res) {
   // stranice
   if (m === "GET" && (p === "/login" || p === "/login.html")) return serveBranded(res, path.join(PUBLIC, "login.html"));
   if (m === "GET" && (p === "/privacy" || p === "/privacy.html")) return serveBranded(res, path.join(PUBLIC, "privacy.html"));
+  // slike za upload na sajt (WordPress ih preuzima odavde)
+  if (m === "GET" && /^\/wp-media-queue\/[A-Za-z0-9_\-]+\.(jpe?g|png|webp)$/i.test(p)) return serveFile(res, path.join(PUBLIC, p.slice(1)));
   if (m === "GET" && STATIC_RE.test(p)) {
     const own = path.join(APP_PUBLIC, p.slice(1));
     return serveFile(res, fs.existsSync(own) ? own : path.join(PUBLIC, p.slice(1)));
