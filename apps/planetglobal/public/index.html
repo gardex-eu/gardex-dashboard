@@ -1622,7 +1622,18 @@ function invBtn(col, o) {
   return `<span class="pill" style="opacity:.55" title="${col === 'trips' ? 'Potrebni su nalog i CMR' : 'Potreban je CMR/POD ili status Istovareno'}">Račun —</span>`;
 }
 const euVat = v => /^(AT|BE|BG|CY|CZ|DE|DK|EE|EL|GR|ES|FI|FR|HR|HU|IE|IT|LT|LU|LV|MT|NL|PL|PT|RO|SE|SK)/i.test(String(v || '').replace(/\s/g, ''));
-function vatMode(o) { const v = String(o.client?.vat || '').toUpperCase(); return v.startsWith('SI') ? 'si' : euVat(v) ? 'eu' : v ? 'eu' : 'si'; }
+// DDV režim automatski: po ID za DDV, a bez njega po državi iz adrese (klijenti su firme)
+const EU_CC = 'AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SK'.split(' ');
+const CC_NAMES = [[/deutschland|germany|nemčija|nemcija|njemačka|nemačka/i, 'DE'], [/österreich|austria|avstrija|austrija/i, 'AT'], [/itali[ae]|italija/i, 'IT'], [/hrvatska|croatia|hrvaška/i, 'HR'], [/magyarorsz|hungary|madžarska|mađarska/i, 'HU'], [/nederland|netherlands|nizozemska|holandija/i, 'NL'], [/belgi/i, 'BE'], [/france|francija|francuska/i, 'FR'], [/polska|poland|poljska/i, 'PL'], [/česk|czech|češka/i, 'CZ'], [/slovensko|slovakia|slovaška|slovačka/i, 'SK'], [/españa|spain|španija|španjolska/i, 'ES'], [/slovenija|slovenia/i, 'SI'], [/srbija|serbia/i, 'RS'], [/bosna|bosnia|bih/i, 'BA'], [/schweiz|suisse|switzerland|švica|švajcarska/i, 'CH'], [/united kingdom|england|velika britanija/i, 'GB']];
+function ccOf(addr) { const a = String(addr || ''); const m = a.match(/\b([A-Z]{2})[-\s]?\d{4,6}\b/); if (m) return m[1]; for (const [re, cc] of CC_NAMES) if (re.test(a)) return cc; return ''; }
+function vatModeOf(vat, addr) {
+  const v = String(vat || '').replace(/\s/g, '').toUpperCase();
+  if (v) return v.startsWith('SI') ? 'si' : euVat(v) ? 'eu' : 'ex';
+  const cc = ccOf(addr);
+  if (!cc) return /\b\d{5}\b/.test(String(addr || '')) ? 'eu' : 'si'; // slovenački poštanski broj ima 4 cifre; 5 cifara = druga EU država (DE, AT ne, IT, FR, HR…)
+  return cc === 'SI' ? 'si' : EU_CC.includes(cc) ? 'eu' : 'ex';
+}
+function vatMode(o) { return vatModeOf(o.client?.vat, o.client?.address || o.client?.addr || ''); }
 const VAT = {eu: {rate: 0, label: '0 % – obrnjena davčna obveznost (EU)', note: 'DDV ni obračunan – obrnjena davčna obveznost, DDV obračuna prejemnik storitve (1. odstavek 25. člena ZDDV-1). / VAT not charged – reverse charge, VAT to be accounted for by the recipient (Art. 44 and 196 Directive 2006/112/EC).'}, si: {rate: 22, label: '22 % DDV (Slovenija)', note: ''}, ex: {rate: 0, label: '0 % – izven EU / izvoz', note: 'Oproščeno DDV (izven EU). / VAT exempt – outside EU.'}};
 async function mxCall(tool, args, write) {
   const r = await mcp.callTool('AnythingMCP', write ? 'anythingmcp_run_write_tool' : 'anythingmcp_run_read_tool', {connector: S.meta.mxConn || 'Minimax PLANET GLOBAL', tool, arguments: args});
@@ -1656,11 +1667,14 @@ function openInvoice(col, id) {
     <label class="f w">Stavka<input id="iv-line" value="${esc(d.line)}"></label><label class="f">Iznos neto €<input id="iv-net" type="number" step="any" value="${esc(d.net)}"></label><label class="f">DDV<select id="iv-vatm">${Object.entries(VAT).map(([k, x]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${x.label}</option>`).join('')}</select></label>
     <label class="f">Datum računa<input id="iv-di" type="date" value="${esc(d.dateIssued)}"></label><label class="f">Datum opravljene storitve<input id="iv-dt" type="date" value="${esc(d.dateTrans)}"></label><label class="f">Rok plačila (dana)<input id="iv-pd" type="number" value="${esc(d.payDays)}"></label><div><span class="note">Ukupno za plaćanje</span><div class="fig-n" style="font-size:24px">${eur2(gross)}</div></div></div>
     ${v.note ? `<p class="note">Napomena na računu: ${esc(v.note)}</p>` : ''}
-    ${P.at ? `<p class="note">✓ Podaci kupca (mejl, ID za DDV, adresa, rok, DDV) su popunjeni iz prošlog računa (${esc(fd(P.at))}).</p>` : ''}${o.invVia === 'invotix' ? '<p class="note" style="color:#E0A33A">Invotix još nije povezan sa dashboardom, pa račun ne može da se napravi automatski. Napravite ga u Invotixu, pa broj upišite ispod („Račun već postoji? Upišite ga ručno”). Ili u tabeli izaberite Minimax.</p>' : ''}<p class="note" id="ivst">Minimax: kupac se traži po ID za DDV i imenu, a ako ga nema, sam se registruje. Račun se izda, PDF ide na Drive (Racuni) i može odmah da se pošalje klijentu.</p>
+    ${P.at ? `<p class="note">✓ Podaci kupca (mejl, ID za DDV, adresa, rok, DDV) su popunjeni iz prošlog računa (${esc(fd(P.at))}).</p>` : ''}${o.invVia === 'invotix' ? '<p class="note" style="color:#E0A33A">Invotix još nije povezan sa dashboardom, pa račun ne može da se napravi automatski. Napravite ga u Invotixu, pa broj upišite ispod („Račun već postoji? Upišite ga ručno”). Ili u tabeli izaberite Minimax.</p>' : ''}${d.mode === 'eu' && !String(c.vat || d.vat || '').trim() ? '<p class="note" style="color:#E0A33A">⚠ Obrnjena davčna obveznost: upišite ID za DDV kupca (npr. DE123456789) – mora biti na računu.</p>' : ''}<p class="note" id="ivst">Minimax: kupac se traži po ID za DDV i imenu, a ako ga nema, sam se registruje. Račun se izda, PDF ide na Drive (Racuni) i može odmah da se pošalje klijentu.</p>
     <details style="margin-top:8px"><summary class="note" style="cursor:pointer">Račun već postoji u Minimaxu? Upišite ga ručno</summary><div class="fg" style="margin-top:8px"><label class="f">Broj računa<input id="iv-no"></label><label class="f">PDF računa<input id="iv-file" type="file" accept="application/pdf"></label></div><div class="act" style="justify-content:flex-start"><button id="iv-man">Sačuvaj ručno unet račun</button></div></details>
     <div class="act"><button id="x2">Otkaži</button><button class="pri" id="iv-go" ${mcp && (o.invVia || 'minimax') === 'minimax' ? '' : 'disabled'}>Napravi račun u ${o.invVia === 'invotix' ? 'Invotixu' : 'Minimaxu'}</button></div>`);
     $('#x').onclick = $('#x2').onclick = hideOv;
-    $('#iv-vatm').onchange = e => { read(); d.mode = e.target.value; draw(); };
+    $('#iv-vatm').onchange = e => { read(); d.mode = e.target.value; d.modeManual = true; draw(); };
+    // ručno birani režim ostaje; inače se menja sam kad se upiše ID za DDV ili adresa
+    const auto = () => { if (d.modeManual) return; read(); const m = vatModeOf(d.vat, d.addr); if (m !== d.mode) { d.mode = m; draw(); } };
+    $('#iv-vat').onchange = auto; $('#iv-addr').onchange = auto;
     $('#iv-net').onchange = () => { read(); draw(); };
     $('#iv-man').onclick = async () => { const no = $('#iv-no').value.trim(); if (!no) return toast('Upišite broj računa.'); read(); await saveInvoice(col, id, d, no, $('#iv-file').files[0] || null); };
     $('#iv-go').onclick = async e => { read(); e.target.disabled = true; $('#ivst').innerHTML = '<span class="spin"></span>Povezujem se sa Minimaxom…'; try { await mxInvoice(col, id, d); } catch (er) { e.target.disabled = false; $('#ivst').textContent = mxErr(er); } };
