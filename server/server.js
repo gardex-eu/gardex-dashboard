@@ -282,6 +282,17 @@ async function route(req, res) {
     return send(res, 200, await woo.sync(user.email));
   }
   if (p === "/api/wa/status" && m === "GET") return send(res, 200, wa.status());
+  if (p === "/api/wa/send" && m === "POST") {
+    if (!Auth.canDoc(user, "msgs", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+    let b; try { b = await readBody(req, 64 * 1024); } catch (e) { return storeErr(res, e); }
+    const to = String(b.to || "").replace(/\D/g, ""), text = String(b.text || "").trim();
+    if (!to || !text) return fail(res, 400, "invalid_argument", "Broj i tekst su obavezni");
+    try {
+      const id = await wa.sendText(to, text);
+      store.write([{ op: "add", path: "msgs", data: { at: new Date().toISOString(), platforma: "whatsapp", kupac: "+" + to, kontakt: "WhatsApp +" + to, waId: to, poruka: "", odgovor: text, status: "poslato", poslatoAt: new Date().toISOString(), waMsgId: id, izvor: "dashboard" } }], user.email);
+      return send(res, 200, { ok: true, id });
+    } catch (e) { return send(res, 200, { ok: false, message: e.message }); }
+  }
   if (p === "/api/wa/signup" && m === "POST") {
     if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
     let b; try { b = await readBody(req, 64 * 1024); } catch (e) { return storeErr(res, e); }

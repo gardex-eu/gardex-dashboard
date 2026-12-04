@@ -113,7 +113,7 @@ function createWhatsApp({ store, dataDir }) {
     } finally { busy = false; }
   }
 
-  return { configured, connected, status: () => { const s = read(); return { configured: configured(), connected: connected(), number: s.number || "", name: s.name || "", appId: E.WA_APP_ID || "", configId: E.WA_CONFIG_ID || "" }; }, finishSignup, verifySig, onWebhook, flush, disconnect: () => { try { fs.unlinkSync(file); } catch (_) {} } };
+  return { configured, connected, status: () => { const s = read(); return { configured: configured(), connected: connected(), number: s.number || "", name: s.name || "", appId: E.WA_APP_ID || "", configId: E.WA_CONFIG_ID || "" }; }, finishSignup, verifySig, onWebhook, flush, sendText, disconnect: () => { try { fs.unlinkSync(file); } catch (_) {} } };
 }
 
 module.exports = { createWhatsApp };

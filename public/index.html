@@ -637,7 +637,9 @@ function vPodesavanja(){
 async function waPanel(){
   const el = $("#wa-st"); if(!el) return;
   try{ const r = await fetch("/api/wa/status",{credentials:"same-origin"}).then(x=>x.json());
-    el.innerHTML = !r.configured ? "Meta aplikacija za WhatsApp još nije upisana na serveru." : r.connected ? `<span class="pill ok">Povezan</span> <b>${esc(r.name||"")} ${esc(r.number||"")}</b> – poruke stižu u Leadove (Inbox), odobreni odgovori se šalju odmah.` : `<span class="pill warn">Nije povezan</span> <a class="btn p s" href="/wa-connect">Poveži WhatsApp Business</a>`;
+    el.innerHTML = !r.configured ? "Meta aplikacija za WhatsApp još nije upisana na serveru." : r.connected ? `<span class="pill ok">Povezan</span> <b>${esc(r.name||"")} ${esc(r.number||"")}</b> – poruke stižu u Leadove (Inbox), odobreni odgovori se šalju odmah.
+      <div class="fg" style="margin-top:10px;grid-template-columns:200px 1fr auto;display:grid;gap:8px;align-items:end"><label class="f">Pošalji na broj<input id="wa-to" placeholder="+386 40 123 456"></label><label class="f">Poruka<input id="wa-tx" value="Pozdravljeni! To je sporočilo iz Gardex nadzorne plošče. / Hello from the Gardex dashboard."></label><button class="btn p" id="wa-send">Pošalji WhatsApp</button></div>` : `<span class="pill warn">Nije povezan</span> <a class="btn p s" href="/wa-connect">Poveži WhatsApp Business</a>`;
+    const sb=$("#wa-send"); if(sb) sb.onclick=async()=>{ sb.disabled=true; try{ const j=await fetch("/api/wa/send",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Gardex":"1"},body:JSON.stringify({to:$("#wa-to").value,text:$("#wa-tx").value})}).then(x=>x.json()); toast(j.ok?"WhatsApp poruka poslata ✓":"Nije poslato: "+(j.message||j.error||"greška")); }catch(_){ toast("Server nije dostupan."); } sb.disabled=false; };
   }catch(_){ el.textContent="Ne mogu da proverim status."; }
 }
 async function gmPanel(){
