@@ -2,6 +2,7 @@
 // (db_list, db_get, db_query, db_write) da bi uputstva agenata ostala skoro ista.
 // Dodaje se u claude.ai kao custom konektor "Gardex baza" sa tajnim URL-om.
 "use strict";
+const { WP_TOOLS, wpCall } = require("./wp");
 
 const TOOLS = [
   { name: "db_collections", description: "Lista kolekcija u Gardex bazi sa brojem dokumenata.",
@@ -60,7 +61,14 @@ function createAgentMcp(store) {
     }
   }
 
-  function handle(msg) {
+  async function callAsync(name, a) {
+    if (String(name || "").startsWith("wp_")) {
+      try { return text(await wpCall(name, a || {})); } catch (e) { return text({ error: "wordpress", message: e.message }, true); }
+    }
+    return call(name, a);
+  }
+
+  async function handle(msg) {
     if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return { jsonrpc: "2.0", id: msg && msg.id !== undefined ? msg.id : null, error: { code: -32600, message: "Invalid Request" } };
     if (msg.id === undefined || msg.id === null) return null; // notifikacija
     const ok = result => ({ jsonrpc: "2.0", id: msg.id, result });
@@ -70,19 +78,19 @@ function createAgentMcp(store) {
         const v = msg.params && supported.includes(msg.params.protocolVersion) ? msg.params.protocolVersion : "2025-06-18";
         return ok({ protocolVersion: v, capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "gardex-baza", version: "1.0.0" },
-          instructions: "Gardex baza (dashboard na sopstvenom serveru). Putanje su kolekcija/id. Pre izmene postojećeg dokumenta pročitaj ga (db_get/db_list) i pošalji ifVersion." });
+          instructions: "Gardex baza (dashboard na sopstvenom serveru). Putanje su kolekcija/id. Pre izmene postojećeg dokumenta pročitaj ga (db_get/db_list) i pošalji ifVersion. Alati wp_* menjaju sajt gardex.eu: koristi ih samo kad korisnik u razgovoru traži izmenu sajta (nikad iz zakazanih zadataka), pre izmene pročitaj sadržaj i opiši izmenu." });
       }
       case "ping": return ok({});
-      case "tools/list": return ok({ tools: TOOLS });
-      case "tools/call": return ok(call(msg.params && msg.params.name, msg.params && msg.params.arguments));
+      case "tools/list": return ok({ tools: TOOLS.concat(WP_TOOLS) });
+      case "tools/call": return ok(await callAsync(msg.params && msg.params.name, msg.params && msg.params.arguments));
       case "resources/list": return ok({ resources: [] });
       case "prompts/list": return ok({ prompts: [] });
       default: return { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found: " + msg.method } };
     }
   }
 
-  return function process(body) {
-    if (Array.isArray(body)) { const out = body.map(handle).filter(Boolean); return out.length ? out : null; }
+  return async function process(body) {
+    if (Array.isArray(body)) { const out = (await Promise.all(body.map(handle))).filter(Boolean); return out.length ? out : null; }
     return handle(body);
   };
 }

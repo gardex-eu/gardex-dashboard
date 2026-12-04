@@ -121,7 +121,7 @@ async function route(req, res) {
     if (m === "DELETE") return send(res, 200, "");
     if (m !== "POST") return send(res, 405, "", { Allow: "POST" });
     let body; try { body = await readBody(req); } catch (e) { return send(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }); }
-    const out = agentMcp(body);
+    const out = await agentMcp(body);
     if (!out) return send(res, 202, "");
     return send(res, 200, out);
   }
