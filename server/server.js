@@ -13,6 +13,7 @@ const claude = require("./claude-direct");
 const { createWoo } = require("./woo");
 const { createMinimax } = require("./minimax");
 const { createGmail } = require("./gmail");
+const { createWhatsApp } = require("./whatsapp");
 const APPCFG = require("./app-config");
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
@@ -144,6 +145,21 @@ async function route(req, res) {
     const own = path.join(APP_PUBLIC, p.slice(1));
     return serveFile(res, fs.existsSync(own) ? own : path.join(PUBLIC, p.slice(1)));
   }
+  // WhatsApp webhook (Meta) – provera i poruke; potpis X-Hub-Signature-256
+  if (p === "/wa/webhook" && m === "GET") {
+    const q = url.searchParams;
+    if (q.get("hub.mode") === "subscribe" && process.env.WA_VERIFY_TOKEN && q.get("hub.verify_token") === process.env.WA_VERIFY_TOKEN) { res.writeHead(200, { "Content-Type": "text/plain" }); return res.end(q.get("hub.challenge") || ""); }
+    res.writeHead(403); return res.end();
+  }
+  if (p === "/wa/webhook" && m === "POST") {
+    const chunks = []; let size = 0;
+    for await (const c of req) { size += c.length; if (size > 2e6) { res.writeHead(413); return res.end(); } chunks.push(c); }
+    const raw = Buffer.concat(chunks);
+    if (!wa.verifySig(raw, req.headers["x-hub-signature-256"])) { res.writeHead(401); return res.end(); }
+    res.writeHead(200); res.end("ok");
+    try { wa.onWebhook(JSON.parse(raw.toString("utf8"))); } catch (e) { console.error("WA webhook:", e.message); }
+    return;
+  }
   // Google OAuth povratak (Gmail za slanje)
   if (m === "GET" && p === "/oauth/google") {
     let q;
@@ -155,6 +171,11 @@ async function route(req, res) {
     if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
     if (!gmail.configured()) return fail(res, 503, "not_configured", "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET nisu upisani u .env (pokreni deploy/google-gardex.sh)");
     res.writeHead(302, { Location: gmail.startUrl(user.email) }); return res.end();
+  }
+  if (m === "GET" && p === "/wa-connect") {
+    if (!user) { res.writeHead(302, { Location: "/login" }); return res.end(); }
+    if (!user.perms.admin) { res.writeHead(302, { Location: "/" }); return res.end(); }
+    return serveFile(res, path.join(PUBLIC, "wa-connect.html"));
   }
   if (m === "GET" && (p === "/" || p === "/index.html")) {
     if (!user) { res.writeHead(302, { Location: "/login" }); return res.end(); }
@@ -196,7 +217,7 @@ async function route(req, res) {
 
   if (p === "/api/me" && m === "GET") {
     if (pg) return send(res, 200, { ...user, app: APPCFG.name, driver: !!user.perms.driver, ...pg.status(user) });
-    return send(res, 200, { ...user, mcp: mcp.configured, woo: woo.configured(), minimaxApi: mxd.configured, ai: agentAi.enabled() || claude.configured(), aiAuto: agentAi.configured(), aiDirect: claude.configured() });
+    return send(res, 200, { ...user, mcp: mcp.configured, whatsapp: wa.connected(), woo: woo.configured(), minimaxApi: mxd.configured, ai: agentAi.enabled() || claude.configured(), aiAuto: agentAi.configured(), aiDirect: claude.configured() });
   }
   if (p === "/api/me/password" && m === "POST") {
     const b = await readBody(req, 10000);
@@ -242,6 +263,12 @@ async function route(req, res) {
   if (p === "/api/woo/sync" && m === "POST") {
     if (!Auth.canDoc(user, "orders", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
     return send(res, 200, await woo.sync(user.email));
+  }
+  if (p === "/api/wa/status" && m === "GET") return send(res, 200, wa.status());
+  if (p === "/api/wa/signup" && m === "POST") {
+    if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
+    let b; try { b = await readBody(req, 64 * 1024); } catch (e) { return storeErr(res, e); }
+    try { return send(res, 200, { ok: true, ...(await wa.finishSignup(b || {})) }); } catch (e) { return send(res, 200, { ok: false, message: e.message }); }
   }
   if (p === "/api/google/status" && m === "GET") return send(res, 200, { configured: gmail.configured(), connected: gmail.connected(), email: gmail.email() });
   if (p === "/api/google/disconnect" && m === "POST") {
@@ -348,6 +375,8 @@ setInterval(backupDaily, 24 * 3600 * 1000);
 const mxd = createMinimax(); // Minimax API (RENE GROUP) – MX_* u .env
 const gmail = createGmail({ dataDir: DATA_DIR, publicUrl: (process.env.PUBLIC_URL || (process.env.DASHBOARD_DOMAIN ? "https://" + process.env.DASHBOARD_DOMAIN : "")).replace(/\/$/, "") });
 const woo = createWoo(store, mxd, gmail);
+const wa = createWhatsApp({ store, dataDir: DATA_DIR });
+setInterval(() => wa.flush().catch(e => console.error("WA:", e.message)), 15 * 1000);
 if (woo.configured()) {
   const wooRun = () => woo.sync().then(r => { if (r.nove?.length || r.nazadNaSajt?.length) console.log("Woo:", JSON.stringify(r)); else if (!r.ok) console.error("Woo:", r.error); }).catch(e => console.error("Woo:", e.message));
   setTimeout(wooRun, 20 * 1000); setInterval(wooRun, 5 * 60 * 1000);

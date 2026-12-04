@@ -1,0 +1,34 @@
+<!doctype html><html lang="sr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Poveži WhatsApp · Gardex</title>
+<style>body{font-family:system-ui,Segoe UI,Arial;background:#14161a;color:#e8e8e8;max-width:640px;margin:40px auto;padding:0 18px;line-height:1.55}button{background:#25D366;color:#062;border:0;border-radius:8px;padding:12px 18px;font-size:16px;font-weight:700;cursor:pointer}button:disabled{opacity:.5}.box{background:#1d2026;border:1px solid #2c3038;border-radius:10px;padding:16px;margin:16px 0}.ok{color:#5fd38d}.bad{color:#ff7a7a}code{background:#0d0f12;padding:1px 5px;border-radius:4px}a{color:#7fb8ff}</style></head>
+<body><h2>Poveži WhatsApp sa Gardex dashboardom</h2>
+<div class="box">Broj ostaje u <b>WhatsApp Business aplikaciji</b> na telefonu (Coexistence). Posle povezivanja poruke stižu i u dashboard, a odgovori iz dashboarda se vide i u aplikaciji.
+<ol><li>Kliknite dugme i prijavite se na Facebook kao administrator Gardex-a.</li><li>Izaberite Gardex poslovni nalog i opciju <b>„Connect your existing WhatsApp Business app”</b>.</li><li>Upišite broj, pa na telefonu skenirajte QR kod (WhatsApp Business → Podešavanja → Povezani uređaji / poruka koju dobijete).</li><li>Na telefonu dozvolite deljenje istorije razgovora (preporučeno).</li></ol></div>
+<button id="go" disabled>Učitavam…</button><div id="st" class="box" style="display:none"></div>
+<p><a href="/#podesavanja">← nazad u dashboard</a></p>
+<script>
+const st = (h, c) => { const el = document.getElementById('st'); el.style.display = 'block'; el.innerHTML = '<span class="' + (c || '') + '">' + h + '</span>'; };
+let cfg = null, sess = {};
+window.addEventListener('message', e => {
+  if (!/facebook\.com$/.test(new URL(e.origin).hostname)) return;
+  try { const d = JSON.parse(e.data); if (d.type === 'WA_EMBEDDED_SIGNUP') { if (d.event === 'FINISH' || d.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') sess = { wabaId: d.data.waba_id, phoneId: d.data.phone_number_id }; else if (d.event === 'CANCEL') st('Prekinuto na koraku: ' + (d.data.current_step || '') + (d.data.error_message ? ' – ' + d.data.error_message : ''), 'bad'); } } catch (_) {}
+});
+fetch('/api/wa/status', { credentials: 'same-origin' }).then(r => r.json()).then(s => {
+  cfg = s; const b = document.getElementById('go');
+  if (s.connected) st('Već povezano: <b>' + (s.name || '') + ' ' + (s.number || '') + '</b>. Možete povezati ponovo ako treba.', 'ok');
+  if (!s.configured) { b.textContent = 'Server još nije podešen (WA_APP_ID / WA_CONFIG_ID)'; return; }
+  window.fbAsyncInit = () => { FB.init({ appId: s.appId, autoLogAppEvents: true, xfbml: false, version: 'v23.0' }); b.disabled = false; b.textContent = 'Poveži WhatsApp Business'; };
+  const sc = document.createElement('script'); sc.src = 'https://connect.facebook.net/en_US/sdk.js'; sc.async = true; sc.crossOrigin = 'anonymous'; document.body.appendChild(sc);
+  b.onclick = () => {
+    b.disabled = true; st('Otvaram Meta prozor…');
+    FB.login(resp => {
+      const code = resp.authResponse && resp.authResponse.code;
+      if (!code) { b.disabled = false; st('Prijava nije završena.', 'bad'); return; }
+      st('Povezujem…');
+      setTimeout(() => fetch('/api/wa/signup', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Gardex': '1' }, body: JSON.stringify({ code, ...sess }) }).then(r => r.json()).then(j => {
+        if (j.ok) st('✓ WhatsApp povezan: <b>' + (j.name || '') + ' ' + (j.number || '') + '</b>. Nove poruke stižu u dashboard (Leadovi → Inbox).', 'ok');
+        else { b.disabled = false; st('Greška: ' + (j.message || j.error || 'nepoznato'), 'bad'); }
+      }).catch(() => { b.disabled = false; st('Server nije dostupan.', 'bad'); }), 800);
+    }, { config_id: s.configId, response_type: 'code', override_default_response_type: true, extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' } });
+  };
+});
+</script></body></html>
