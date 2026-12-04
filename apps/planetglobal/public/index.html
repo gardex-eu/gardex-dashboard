@@ -1623,7 +1623,7 @@ function invBtn(col, o) {
 }
 const euVat = v => /^(AT|BE|BG|CY|CZ|DE|DK|EE|EL|GR|ES|FI|FR|HR|HU|IE|IT|LT|LU|LV|MT|NL|PL|PT|RO|SE|SK)/i.test(String(v || '').replace(/\s/g, ''));
 function vatMode(o) { const v = String(o.client?.vat || '').toUpperCase(); return v.startsWith('SI') ? 'si' : euVat(v) ? 'eu' : v ? 'eu' : 'si'; }
-const VAT = {eu: {rate: 0, label: '0 % – obrnjena davčna obveznost (EU)', note: 'Obrnjena davčna obveznost – DDV obračuna prejemnik (76.a člen ZDDV-1). / Reverse charge – VAT to be accounted for by the recipient (Art. 196 Directive 2006/112/EC).'}, si: {rate: 22, label: '22 % DDV (Slovenija)', note: ''}, ex: {rate: 0, label: '0 % – izven EU / izvoz', note: 'Oproščeno DDV (izven EU). / VAT exempt – outside EU.'}};
+const VAT = {eu: {rate: 0, label: '0 % – obrnjena davčna obveznost (EU)', note: 'DDV ni obračunan – obrnjena davčna obveznost, DDV obračuna prejemnik storitve (1. odstavek 25. člena ZDDV-1). / VAT not charged – reverse charge, VAT to be accounted for by the recipient (Art. 44 and 196 Directive 2006/112/EC).'}, si: {rate: 22, label: '22 % DDV (Slovenija)', note: ''}, ex: {rate: 0, label: '0 % – izven EU / izvoz', note: 'Oproščeno DDV (izven EU). / VAT exempt – outside EU.'}};
 async function mxCall(tool, args, write) {
   const r = await mcp.callTool('AnythingMCP', write ? 'anythingmcp_run_write_tool' : 'anythingmcp_run_read_tool', {connector: S.meta.mxConn || 'Minimax PLANET GLOBAL', tool, arguments: args});
   return r.payload ?? r;

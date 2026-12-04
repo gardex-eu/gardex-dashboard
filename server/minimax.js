@@ -132,7 +132,7 @@ function createMinimax() {
         DateIssued: day(a.DateIssued), DateTransaction: day(a.DateTransaction || a.DateIssued), DateTransactionFrom: day(a.DateTransaction || a.DateIssued), DateDue: day(a.DateDue || a.DateIssued),
         AddresseeName: cust.Name, AddresseeAddress: cust.Address, AddresseePostalCode: cust.PostalCode, AddresseeCity: cust.City, AddresseeCountry: { ID: cust.Country?.ID }, ...(isHome(cust) ? {} : { AddresseeCountryName: cName }),
         IssuedInvoiceReportTemplate: { ID: tpl.ir }, ...(tpl.dn ? { DeliveryNoteReportTemplate: { ID: tpl.dn } } : {}),
-        PricesOnInvoice: "N", RecurringInvoice: "N", Notes: a.Note || "", IssuedInvoiceRows: rowsIn,
+        PricesOnInvoice: "N", RecurringInvoice: "N", Notes: a.Note || "", DescriptionBelow: a.Note || "", IssuedInvoiceRows: rowsIn,
         ...(pm ? { IssuedInvoicePaymentMethods: [{ PaymentMethod: { ID: pm }, Amount: Math.round(total * 100) / 100, AlreadyPaid: "N" }] } : {}),
       };
       const r = await call("POST", await O("issuedinvoices"), body, true);
@@ -232,7 +232,7 @@ function createMinimax() {
       InvoiceType: a.type === "P" ? "P" : "R", Customer: { ID: cid }, Currency: { ID: cur }, DateIssued: day, DateTransaction: day, DateTransactionFrom: day, DateDue: a.type === "P" ? due : (a.paid ? day : due),
       AddresseeName: cust.Name, AddresseeAddress: cust.Address, AddresseePostalCode: cust.PostalCode, AddresseeCity: cust.City, AddresseeCountry: { ID: cust.Country?.ID }, ...(isHome(cust) ? {} : { AddresseeCountryName: cName }),
       IssuedInvoiceReportTemplate: { ID: tpl.ir }, ...(tpl.dn ? { DeliveryNoteReportTemplate: { ID: tpl.dn } } : {}),
-      PricesOnInvoice: "N", RecurringInvoice: "N", Notes: note, IssuedInvoiceRows: rows,
+      PricesOnInvoice: "N", RecurringInvoice: "N", Notes: note, DescriptionBelow: note, IssuedInvoiceRows: rows,
       ...(pm ? { IssuedInvoicePaymentMethods: [{ PaymentMethod: { ID: pm }, Amount: Math.round(total * 100) / 100, AlreadyPaid: a.paid ? "D" : "N" }] } : {}),
     };
     body.Customer = { ID: Number(cust.CustomerId || cid) || cid, Name: cust.Name };
