@@ -5,7 +5,9 @@ set -euo pipefail
 cd /opt/gardex-dashboard
 read -rp "1/2 WordPress korisničko ime (administrator): " U; U=$(printf '%s' "$U" | tr -d '\r' | sed 's/^ *//;s/ *$//')
 while true; do
-  P=""; while [ -z "$P" ]; do read -rsp "2/2 Application Password (ne vidi se): " P; echo; P=$(printf '%s' "$P" | tr -d '\r[:space:]'); done
+  P=""; while [ -z "$P" ]; do read -rp "2/2 Application Password (VIDI SE dok kucate – posle se briše sa ekrana): " P; P=$(printf '%s' "$P" | tr -d '\r[:space:]'); done
+  printf '\033[1A\033[2K\r'   # obriši red sa lozinkom sa ekrana
+  echo "2/2 Application Password: upisano (${#P} znakova)"
   C=$(curl -s -o /dev/null -w '%{http_code}' -u "$U:$P" "https://gardex.eu/wp-json/wp/v2/users/me?context=edit")
   if [ "$C" = "200" ]; then echo "   ✓ WordPress prihvata prijavu"; break; fi
   echo "   ✗ WordPress odbija (HTTP $C). Proverite korisničko ime i lozinku aplikacije."
