@@ -1,7 +1,12 @@
 // WordPress (gardex.eu) za Claude preko konektora "Gardex baza": stranice, ACF, CSS, fajlovi teme.
 // .env: WP_URL, WP_USER, WP_APP_PASSWORD (Application Password administratora). Fajlovi teme preko dodatka "Gardex Claude Editor".
 "use strict";
+const fs = require("fs");
+const path = require("path");
 const E = process.env;
+// Slike za upload: commit u public/wp-media-queue (deploy ih prenese na server), pa wp_media_upload.
+const QUEUE = path.join(__dirname, "..", "public", "wp-media-queue");
+const authHeader = () => "Basic " + Buffer.from(E.WP_USER + ":" + E.WP_APP_PASSWORD.replace(/\s+/g, "")).toString("base64");
 const BASE = () => (E.WP_URL || "https://gardex.eu").replace(/\/$/, "");
 const configured = () => !!(E.WP_USER && E.WP_APP_PASSWORD);
 
@@ -44,12 +49,85 @@ const TOOLS = [
   { name: "wp_theme_backups", description: "Lista backup-ova fajlova teme (najnoviji prvi).", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
   { name: "wp_theme_restore", description: "Vrati fajl teme iz backup-a (id iz wp_theme_backups).",
     inputSchema: { type: "object", required: ["backup"], properties: { backup: { type: "string" } } }, annotations: { readOnlyHint: false, destructiveHint: true } },
+  { name: "wp_gallery_list", description: "Galerija kuća na sajtu (slike sa poljem House gallery): id, grupa (exterior/interior/bathroom/kitchen), redosled, naslov, ime fajla, thumb; i 3 slike izabrane za karticu na kategoriji Hiše (promo).",
+    inputSchema: { type: "object", properties: { group: { type: "string" } } }, annotations: { readOnlyHint: true } },
+  { name: "wp_gallery_view", description: "Prikaži male slike (thumbnail) iz Media biblioteke da ih vidiš: ids (najviše 16).",
+    inputSchema: { type: "object", required: ["ids"], properties: { ids: { type: "array", items: { type: "integer" } } } }, annotations: { readOnlyHint: true } },
+  { name: "wp_gallery_set", description: "Stavi sliku u grupu galerije kuća i/ili promeni redosled: id, group (exterior|interior|bathroom|kitchen, \"\" = izbaci iz galerije), order (broj, manji ide prvi), kind (photo|render).",
+    inputSchema: { type: "object", required: ["id"], properties: { id: { type: "integer" }, group: { type: "string" }, order: { type: "integer" }, kind: { type: "string" } } }, annotations: { readOnlyHint: false, destructiveHint: true } },
+  { name: "wp_gallery_promo", description: "Izaberi 3 slike (ids, tim redom) za karticu „Poglejte prave hiše“ na kategoriji Hiše.",
+    inputSchema: { type: "object", required: ["ids"], properties: { ids: { type: "array", items: { type: "integer" } } } }, annotations: { readOnlyHint: false, destructiveHint: true } },
+  { name: "wp_media_queue", description: "Lista slika spremnih za upload (folder public/wp-media-queue u repou dashboarda).", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+  { name: "wp_media_upload", description: "Upload slike iz reda (wp_media_queue) u Media biblioteku sajta. file, title, alt; opciono group (galerija kuća), order, kind (photo).",
+    inputSchema: { type: "object", required: ["file"], properties: { file: { type: "string" }, title: { type: "string" }, alt: { type: "string" }, group: { type: "string" }, order: { type: "integer" }, kind: { type: "string" } } }, annotations: { readOnlyHint: false, destructiveHint: true } },
 ];
 
 const isWc = t => t === "products" || t === "product";
 async function call(name, a = {}) {
   const type = String(a.type || "pages").replace(/[^\w-]/g, "");
   switch (name) {
+    case "wp_gallery_list": {
+      const r = await wp("GET", "gardex-gallery/v1/photos");
+      const photos = a.group ? r.photos.filter(p => p.group === a.group) : r.photos;
+      return { count: photos.length, promo: r.promo, photos: photos.map(p => ({ id: p.id, group: p.group, order: p.order, title: p.title, file: p.file })) };
+    }
+    case "wp_gallery_view": {
+      const ids = (a.ids || []).map(n => n | 0).filter(Boolean).slice(0, 16);
+      const out = [];
+      for (const id of ids) {
+        try {
+          const m = await wp("GET", "wp/v2/media/" + id, undefined, { _fields: "id,title,source_url,media_details" });
+          const sz = m.media_details && m.media_details.sizes || {};
+          const url = (sz.medium || sz.thumbnail || {}).source_url || m.source_url;
+          const r = await fetch(url, { signal: AbortSignal.timeout(30000), headers: { "User-Agent": "Gardex-dashboard" } });
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          const buf = Buffer.from(await r.arrayBuffer());
+          const mime = (r.headers.get("content-type") || "image/jpeg").split(";")[0];
+          out.push({ type: "text", text: "#" + id + " " + (m.title && m.title.rendered || "") });
+          out.push({ type: "image", data: buf.toString("base64"), mimeType: mime });
+        } catch (e) { out.push({ type: "text", text: "#" + id + " greška: " + e.message }); }
+      }
+      return { __mcp: out };
+    }
+    case "wp_gallery_set": {
+      const body = { id: a.id | 0 };
+      if (a.group !== undefined) body.group = String(a.group);
+      if (a.order !== undefined) body.order = a.order | 0;
+      if (a.kind !== undefined) body.kind = String(a.kind);
+      return wp("POST", "gardex-gallery/v1/photo", body);
+    }
+    case "wp_gallery_promo": return wp("POST", "gardex-gallery/v1/promo", { ids: (a.ids || []).map(n => n | 0) });
+    case "wp_media_queue": {
+      let files = []; try { files = fs.readdirSync(QUEUE).filter(f => /\.(jpe?g|png|webp)$/i.test(f)); } catch (_) {}
+      return files.map(f => ({ file: f, bytes: fs.statSync(path.join(QUEUE, f)).size }));
+    }
+    case "wp_media_upload": {
+      if (!configured()) throw new Error("WordPress pristup nije upisan na serveru (deploy/wp-key.sh).");
+      const name = path.basename(String(a.file || ""));
+      const fp = path.join(QUEUE, name);
+      if (!name || !fs.existsSync(fp)) throw new Error("Nema fajla u redu: " + name);
+      const ext = name.split(".").pop().toLowerCase();
+      const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+      const r = await fetch(BASE() + "/wp-json/wp/v2/media", { method: "POST", signal: AbortSignal.timeout(120000),
+        headers: { Authorization: authHeader(), "Content-Type": mime, "Content-Disposition": "attachment; filename=\"" + name + "\"", Accept: "application/json", "User-Agent": "Gardex-dashboard" },
+        body: fs.readFileSync(fp) });
+      const t = await r.text(); let m; try { m = JSON.parse(t); } catch (_) { m = { message: t.slice(0, 300) }; }
+      if (!r.ok) throw new Error("WordPress " + r.status + ": " + (m.message || ""));
+      const upd = {};
+      if (a.title) upd.title = String(a.title);
+      if (a.alt) upd.alt_text = String(a.alt);
+      if (Object.keys(upd).length) await wp("POST", "wp/v2/media/" + m.id, upd);
+      let gal = null;
+      if (a.group || a.order !== undefined || a.kind) {
+        const body = { id: m.id };
+        if (a.group) body.group = String(a.group);
+        if (a.order !== undefined) body.order = a.order | 0;
+        body.kind = String(a.kind || (a.group ? "photo" : ""));
+        if (!body.kind) delete body.kind;
+        gal = await wp("POST", "gardex-gallery/v1/photo", body);
+      }
+      return { ok: true, id: m.id, url: m.source_url, gallery: gal };
+    }
     case "wp_info": {
       let ed = null; try { ed = await wp("GET", "gardex-claude/v1/info"); } catch (e) { ed = { editor: "nije aktivan: " + e.message }; }
       return { configured: configured(), site: BASE(), ...ed };

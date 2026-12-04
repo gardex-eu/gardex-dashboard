@@ -63,7 +63,7 @@ function createAgentMcp(store) {
 
   async function callAsync(name, a) {
     if (String(name || "").startsWith("wp_")) {
-      try { return text(await wpCall(name, a || {})); } catch (e) { return text({ error: "wordpress", message: e.message }, true); }
+      try { const r = await wpCall(name, a || {}); return r && r.__mcp ? { content: r.__mcp } : text(r); } catch (e) { return text({ error: "wordpress", message: e.message }, true); }
     }
     return call(name, a);
   }
