@@ -155,7 +155,9 @@ async function route(req, res) {
     const chunks = []; let size = 0;
     for await (const c of req) { size += c.length; if (size > 2e6) { res.writeHead(413); return res.end(); } chunks.push(c); }
     const raw = Buffer.concat(chunks);
-    if (!wa.verifySig(raw, req.headers["x-hub-signature-256"])) { res.writeHead(401); return res.end(); }
+    const sigOk = wa.verifySig(raw, req.headers["x-hub-signature-256"]);
+    try { store.write([{ op: "merge", path: "settings/sync", data: { wa: { lastRun: new Date().toISOString(), status: sigOk ? "ok" : "greska", poruka: sigOk ? "Webhook primljen (" + raw.length + " B)" : "Webhook odbijen: potpis se ne slaže – App Secret na serveru verovatno nije tačan (deploy/whatsapp-gardex.sh)." } } }], "whatsapp"); } catch (_) {}
+    if (!sigOk) { res.writeHead(401); return res.end(); }
     res.writeHead(200); res.end("ok");
     try { wa.onWebhook(JSON.parse(raw.toString("utf8"))); } catch (e) { console.error("WA webhook:", e.message); }
     return;
