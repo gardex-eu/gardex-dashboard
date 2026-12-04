@@ -1098,7 +1098,7 @@ function render(force){
   badges();
 }
 // povratak sa Google prijave
-(function(){ const q=new URLSearchParams(location.search); if(q.get("gmail")){ setTimeout(()=>toast(q.get("gmail")==="ok"?"Gmail povezan: "+(q.get("e")||""):"Gmail nije povezan: "+(q.get("m")||"")), 800); history.replaceState(null,"",location.pathname+location.hash); } })();
+(function(){ const q=new URLSearchParams(location.search); if(q.get("wa")){ setTimeout(()=>toast(q.get("wa")==="ok"?"WhatsApp povezan: "+(q.get("n")||""):"WhatsApp nije povezan: "+(q.get("m")||"")), 800); history.replaceState(null,"",location.pathname+location.hash); } if(q.get("gmail")){ setTimeout(()=>toast(q.get("gmail")==="ok"?"Gmail povezan: "+(q.get("e")||""):"Gmail nije povezan: "+(q.get("m")||"")), 800); history.replaceState(null,"",location.pathname+location.hash); } })();
 function badges(){
   const ol = openLeads().length, low = lowStock().length, op = S.orders.filter(o=>o.status==="nova").length;
   $("#b-leadovi").innerHTML = ol?`<span class="badge">${ol}</span>`:"";

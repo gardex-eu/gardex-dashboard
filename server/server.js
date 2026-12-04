@@ -172,6 +172,21 @@ async function route(req, res) {
     if (!gmail.configured()) return fail(res, 503, "not_configured", "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET nisu upisani u .env (pokreni deploy/google-gardex.sh)");
     res.writeHead(302, { Location: gmail.startUrl(user.email) }); return res.end();
   }
+  // povratak sa Meta-hosted Embedded Signup strane (?code=…&waba_id=…&phone_number_id=…)
+  if (m === "GET" && p === "/wa/callback") {
+    if (!user) { res.writeHead(302, { Location: "/login" }); return res.end(); }
+    const q = url.searchParams; let msg;
+    if (!q.get("code")) msg = "wa=err&m=" + encodeURIComponent(q.get("error_description") || q.get("error") || "Meta nije vratila kod");
+    else {
+      const ru = (process.env.PUBLIC_URL || "https://" + process.env.DASHBOARD_DOMAIN).replace(/\/$/, "") + "/wa/callback";
+      try { const r = await wa.finishSignup({ code: q.get("code"), wabaId: q.get("waba_id") || q.get("wabaId"), phoneId: q.get("phone_number_id") || q.get("phoneNumberId"), redirectUri: ru }); msg = "wa=ok&n=" + encodeURIComponent((r.name || "") + " " + (r.number || "")); }
+      catch (e) {
+        try { const r = await wa.finishSignup({ code: q.get("code"), wabaId: q.get("waba_id"), phoneId: q.get("phone_number_id") }); msg = "wa=ok&n=" + encodeURIComponent((r.name || "") + " " + (r.number || "")); }
+        catch (e2) { msg = "wa=err&m=" + encodeURIComponent(e.message); }
+      }
+    }
+    res.writeHead(302, { Location: "/?" + msg + "#podesavanja" }); return res.end();
+  }
   if (m === "GET" && p === "/wa-connect") {
     if (!user) { res.writeHead(302, { Location: "/login" }); return res.end(); }
     if (!user.perms.admin) { res.writeHead(302, { Location: "/" }); return res.end(); }

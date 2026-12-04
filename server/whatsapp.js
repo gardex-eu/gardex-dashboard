@@ -25,8 +25,8 @@ function createWhatsApp({ store, dataDir }) {
   }
 
   // Embedded Signup (Coexistence): kod iz FB.login + waba_id/phone_number_id iz poruke prozora
-  async function finishSignup({ code, wabaId, phoneId }) {
-    const q = new URLSearchParams({ client_id: E.WA_APP_ID, client_secret: E.WA_APP_SECRET, code });
+  async function finishSignup({ code, wabaId, phoneId, redirectUri }) {
+    const q = new URLSearchParams({ client_id: E.WA_APP_ID, client_secret: E.WA_APP_SECRET, code, ...(redirectUri ? { redirect_uri: redirectUri } : {}) });
     const r = await fetch(G + "oauth/access_token?" + q);
     const j = await r.json();
     if (!j.access_token) throw new Error("Meta nije dala token: " + (j.error?.message || JSON.stringify(j).slice(0, 200)));
