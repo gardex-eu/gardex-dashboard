@@ -35,7 +35,7 @@ const pg = APPCFG.name === "planetglobal" ? require("./pg").create({ store, auth
 if (!AGENT_SECRET || AGENT_SECRET.length < 24) console.warn("UPOZORENJE: AGENT_MCP_SECRET nije podešen (min 24 znaka) – MCP za agente je isključen.");
 
 /* ---------- pomoćne ---------- */
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".ico": "image/x-icon", ".json": "application/json" };
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".mp4": "video/mp4", ".ico": "image/x-icon", ".json": "application/json" };
 const SEC_HEADERS = { "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", "Strict-Transport-Security": "max-age=31536000" };
 
 function send(res, status, body, headers = {}) {
@@ -142,7 +142,7 @@ async function route(req, res) {
   if (m === "GET" && (p === "/login" || p === "/login.html")) return serveBranded(res, path.join(PUBLIC, "login.html"));
   if (m === "GET" && (p === "/privacy" || p === "/privacy.html")) return serveBranded(res, path.join(PUBLIC, "privacy.html"));
   // slike za upload na sajt (WordPress ih preuzima odavde)
-  if (m === "GET" && /^\/wp-media-queue\/[A-Za-z0-9_\-]+\.(jpe?g|png|webp)$/i.test(p)) return serveFile(res, path.join(PUBLIC, p.slice(1)));
+  if (m === "GET" && /^\/wp-media-queue\/[A-Za-z0-9_\-]+\.(jpe?g|png|webp|mp4)$/i.test(p)) return serveFile(res, path.join(PUBLIC, p.slice(1)));
   if (m === "GET" && STATIC_RE.test(p)) {
     const own = path.join(APP_PUBLIC, p.slice(1));
     return serveFile(res, fs.existsSync(own) ? own : path.join(PUBLIC, p.slice(1)));

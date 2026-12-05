@@ -98,7 +98,7 @@ async function call(name, a = {}) {
     }
     case "wp_gallery_promo": return wp("POST", "gardex-gallery/v1/promo", { ids: (a.ids || []).map(n => n | 0) });
     case "wp_media_queue": {
-      let files = []; try { files = fs.readdirSync(QUEUE).filter(f => /\.(jpe?g|png|webp)$/i.test(f)); } catch (_) {}
+      let files = []; try { files = fs.readdirSync(QUEUE).filter(f => /\.(jpe?g|png|webp|mp4)$/i.test(f)); } catch (_) {}
       return files.map(f => ({ file: f, bytes: fs.statSync(path.join(QUEUE, f)).size }));
     }
     case "wp_media_upload": {
@@ -107,7 +107,7 @@ async function call(name, a = {}) {
       const fp = path.join(QUEUE, name);
       if (!name || !fs.existsSync(fp)) throw new Error("Nema fajla u redu: " + name);
       const ext = name.split(".").pop().toLowerCase();
-      const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+      const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : ext === "mp4" ? "video/mp4" : "image/jpeg";
       const r = await fetch(BASE() + "/wp-json/wp/v2/media", { method: "POST", signal: AbortSignal.timeout(120000),
         headers: { Authorization: authHeader(), "Content-Type": mime, "Content-Disposition": "attachment; filename=\"" + name + "\"", Accept: "application/json", "User-Agent": "Gardex-dashboard" },
         body: fs.readFileSync(fp) });
