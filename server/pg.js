@@ -236,7 +236,21 @@ function create({ store, auth, Auth, readBody, send, fail }) {
       else {
         const bd = "pg" + crypto.randomBytes(12).toString("hex");
         const parts = [textPart];
+        let total = 0;
         for (const at of atts) {
+          // prilog sa Google Drive-a (npr. CMR uz račun): server ga sam preuzima, ne ide kroz pregledač
+          if (at.driveFileId && !at.content) {
+            const fid = String(at.driveFileId).replace(/[^\w-]/g, "");
+            const meta = await gfetch(`${DR}/${fid}?fields=name,mimeType,size&supportsAllDrives=true`);
+            if (Number(meta.size || 0) > 20 * 1024 * 1024) throw new ToolErr("tool_error", "Prilog " + (meta.name || "") + " je veći od 20 MB.");
+            const tk = await token("");
+            const fr = await fetch(`${DR}/${fid}?alt=media&supportsAllDrives=true`, { headers: { authorization: "Bearer " + tk } });
+            if (!fr.ok) throw new ToolErr("tool_error", "Prilog sa Drive-a nije preuzet (" + (meta.name || fid) + ", HTTP " + fr.status + ").");
+            const buf = Buffer.from(await fr.arrayBuffer());
+            at.content = buf.toString("base64"); at.filename = at.filename || meta.name; at.mimeType = at.mimeType || meta.mimeType;
+          }
+          total += String(at.content || "").length * 0.75;
+          if (total > 24 * 1024 * 1024) throw new ToolErr("tool_error", "Prilozi su zajedno veći od 24 MB (Gmail limit).");
           const name = String(at.filename || "prilog").replace(/[\r\n"]/g, "");
           const type = String(at.mimeType || "application/octet-stream").replace(/[^\w.+\/-]/g, "");
           const ascii = /^[\x20-\x7e]*$/.test(name);

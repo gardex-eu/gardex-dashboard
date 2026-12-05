@@ -1486,16 +1486,17 @@ async function pdfAtt(blob, name) {
   const b64 = await blobB64(blob); if (b64.length > 950000) throw {code: 'too_big'};
   return {content: b64, filename: name, mimeType: 'application/pdf'};
 }
-async function sendMail({to, cc, subject, body, pdfBlob, pdfName}) {
+async function sendMail({to, cc, subject, body, pdfBlob, pdfName, driveAtts}) {
   const input = {to, subject, body};
   if (cc?.length) input.cc = cc;
   if (pdfBlob) input.attachments = [await pdfAtt(pdfBlob, pdfName)];
+  if (driveAtts?.length) input.attachments = [...(input.attachments || []), ...driveAtts.map(a => ({driveFileId: a.id, filename: a.name}))];
   return gm('send_message', input);
 }
-function mailDialog({title, to, cc = '', subject, body, pdf, pdfName, done}) {
+function mailDialog({title, to, cc = '', subject, body, pdf, pdfName, done, extra = []}) {
   showOv(`<div class="mh"><h2>${esc(title)}</h2><button id="x" aria-label="Zatvori">✕</button></div>
   <div class="fg"><label class="f w">Za (više adresa odvojite zarezom)<input id="mto" value="${esc(to)}"></label><label class="f w">Cc<input id="mcc" value="${esc(cc)}"></label><label class="f w">Naslov<input id="msj" value="${esc(subject)}"></label><label class="f w">Poruka<textarea id="mb" style="min-height:240px">${esc(body)}</textarea></label></div>
-  ${pdf ? `<p class="note">Prilog: ${esc(pdfName)}</p>` : ''}<p class="note" id="mst">${mcp ? 'Šalje se sa Gmail naloga povezanog u Claude.' : 'Gmail nije dostupan ovde: kopirajte tekst' + (pdf ? ' i priložite preuzeti PDF.' : '.')}</p>
+  ${pdf || extra.length ? `<p class="note">Prilog: ${[pdf ? esc(pdfName) : '', ...extra.map((a, i) => `<label style="display:inline-flex;gap:5px;align-items:center;margin-left:6px"><input type="checkbox" data-xatt="${i}" checked style="width:auto;min-height:auto">${esc(a.name)}</label>`)].filter(Boolean).join(' · ')}</p>` : ''}<p class="note" id="mst">${mcp ? 'Šalje se sa Gmail naloga povezanog u Claude.' : 'Gmail nije dostupan ovde: kopirajte tekst' + (pdf ? ' i priložite preuzeti PDF.' : '.')}</p>
   <div class="act"><button id="cp">Kopiraj tekst</button>${pdf ? '<button id="dlp">Preuzmi PDF</button>' : ''}<button id="x2">Zatvori</button>${mcp ? '<button class="pri" id="snd">Pošalji</button>' : ''}</div>`);
   $('#x').onclick = $('#x2').onclick = hideOv;
   $('#cp').onclick = async () => { try { await navigator.clipboard.writeText($('#msj').value + '\n\n' + $('#mb').value); toast('Tekst kopiran.'); } catch (er) { $('#mb').select(); toast('Označeno, kopirajte sa Ctrl+C.'); } };
@@ -1504,7 +1505,8 @@ function mailDialog({title, to, cc = '', subject, body, pdf, pdfName, done}) {
     const tos = splitMails($('#mto').value), ccs = splitMails($('#mcc').value);
     if (!tos.length || ![...tos, ...ccs].every(mailOk)) return toast('Proverite email adrese.');
     const b = e.target; b.disabled = true; $('#mst').innerHTML = '<span class="spin"></span>Šaljem…';
-    try { await sendMail({to: tos, cc: ccs, subject: $('#msj').value, body: $('#mb').value, pdfBlob: pdf ? await pdf() : null, pdfName}); hideOv(); toast('Poslato na ' + tos.join(', ')); done?.(tos.join(', ')); }
+    const driveAtts = extra.filter((a, i) => document.querySelector(`[data-xatt="${i}"]`)?.checked);
+    try { await sendMail({to: tos, cc: ccs, subject: $('#msj').value, body: $('#mb').value, pdfBlob: pdf ? await pdf() : null, pdfName, driveAtts}); hideOv(); toast('Poslato na ' + tos.join(', ')); done?.(tos.join(', ')); }
     catch (er) { b.disabled = false; $('#mst').textContent = gmErr(er) + (['server_unavailable', 'upstream_error'].includes(er?.code) ? ' Proverite u Gmailu (Poslato) pre ponovnog slanja.' : ''); }
   };
 }
@@ -1764,19 +1766,26 @@ async function saveInvoice(col, id, d, no, file, mxId) {
   toast('Račun ' + no + ' je sačuvan.');
   sendInvoice(col, id);
 }
+// CMR / POD uz račun: fajlovi u Dobavnice-CMR (Flota i Logistika) i CMR koji je prevoznik poslao preko linka (samo CMR, ne njegov račun)
+function cmrAtts(o) {
+  const idOf = u => String(u || '').match(/\/d\/([\w-]{10,})|[?&]id=([\w-]{10,})/)?.slice(1).find(Boolean) || '';
+  const out = [...(o.files || []).filter(x => x.folder === 'Dobavnice-CMR').map(x => ({id: x.id || idOf(x.url), name: x.name})),
+    ...((o.track?.cmr) || []).map(x => ({id: idOf(x.url), name: x.name}))].filter(x => x.id);
+  return out.filter((x, i) => out.findIndex(y => y.id === x.id) === i);
+}
 function sendInvoice(col, id) {
   const o = S[col].find(x => x.id === id); if (!o) return;
-  const f = invBlobs[id];
+  const f = invBlobs[id], cmrs = cmrAtts(o);
   const body = `Spoštovani / Dear Sir or Madam,
 
 v prilogi vam pošiljamo račun št. ${o.invoiceNo} za prevoz ${o.from?.city || ''} → ${o.to?.city || ''}${o.orderNo ? ' (vaš nalog ' + o.orderNo + ')' : ''} v znesku ${eur2(o.invoiceAmount || o.price)}. Rok plačila: ${fd(addDays(o.invoiceDate || today(), o.payDays))}.
-Please find attached our invoice no. ${o.invoiceNo} for transport ${o.from?.city || ''} → ${o.to?.city || ''}${o.orderNo ? ' (your order ' + o.orderNo + ')' : ''}, amount ${eur2(o.invoiceAmount || o.price)}, due ${fd(addDays(o.invoiceDate || today(), o.payDays))}.${o.cmrReceived || (o.files || []).some(x => x.folder === 'Dobavnice-CMR') ? '\nCMR / POD je priložen. / CMR / POD attached.' : ''}
+Please find attached our invoice no. ${o.invoiceNo} for transport ${o.from?.city || ''} → ${o.to?.city || ''}${o.orderNo ? ' (your order ' + o.orderNo + ')' : ''}, amount ${eur2(o.invoiceAmount || o.price)}, due ${fd(addDays(o.invoiceDate || today(), o.payDays))}.${cmrs.length ? '\nV prilogi je tudi CMR / POD. / CMR / POD is also attached.' : ''}
 
 Lep pozdrav / Best regards,
 ${S.meta.remSender || 'Dusan Renovčević'}
 PLANET GLOBAL d.o.o. · invoiceplanetglobal@gmail.com`;
   mailDialog({title: `Pošalji račun ${o.invoiceNo}`, to: o.client?.email || '', subject: `Račun / Invoice ${o.invoiceNo} – PLANET GLOBAL d.o.o.${o.orderNo ? ' – order ' + o.orderNo : ''}`, body,
-    pdf: f ? async () => f : null, pdfName: f?.name || `Racun ${o.invoiceNo}.pdf`,
+    pdf: f ? async () => f : null, pdfName: f?.name || `Racun ${o.invoiceNo}.pdf`, extra: cmrs,
     done: async to => { const x = clone(S[col].find(y => y.id === id)); x.invoiceSent = today(); x.invoiceSentTo = to; await put(col, x); }});
   if (!f) $('#mst') && ($('#mst').insertAdjacentHTML('beforebegin', `<label class="f" style="margin-top:8px">PDF računa (izaberite fajl)<input type="file" id="ivpick" accept="application/pdf"></label>`), $('#ivpick').onchange = e => { const pf = e.target.files[0]; if (pf) { invBlobs[id] = pf; sendInvoice(col, id); } });
 }
