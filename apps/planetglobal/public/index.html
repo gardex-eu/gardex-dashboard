@@ -1647,7 +1647,7 @@ async function saveProf(d) {
   const k = nkey(d.name); if (!k) return;
   const old = S.contacts.find(c => nkey(c.company) === k);
   const c = old ? clone(old) : {id: cid({company: d.name, email: d.email}), company: d.name, type: 'klijent', onList: true, everyH: 48, lastAsked: '', jobs: 0, createdAt: new Date().toISOString()};
-  c.inv = {email: d.email || '', vat: d.vat || '', addr: d.addr || '', payDays: d.payDays || '', mode: d.mode || '', at: today()};
+  c.inv = {email: d.email || '', vat: d.vat || '', addr: d.addr || '', payDays: d.payDays || '', mode: d.mode || '', at: today(), mxCustId: d.mxCustId || old?.inv?.mxCustId || '', mxName: d.mxName || old?.inv?.mxName || d.name || ''};
   if (d.vat && !c.vat) c.vat = d.vat; if (d.email && !c.email) c.email = d.email;
   await put('contacts', c);
 }
@@ -1683,13 +1683,37 @@ function openInvoice(col, id) {
   draw(); read();
 }
 const mxErr = e => e?.code === 'tool_error' ? 'Minimax je odbio: ' + String(e.message || '').slice(0, 200) : ['server_not_connected', 'not_in_manifest', 'needs_reauth'].includes(e?.code) ? 'Minimax nije povezan na serveru.' : e?.code === 'mx_setup' ? e.message : 'Minimax greška (' + (e?.code || e?.message || '?') + '). Ništa nije izdato ako se račun ne vidi u Minimaxu.';
+// Sličan kupac već postoji u Minimaxu (npr. drugačije slovo u imenu ili bez ID za DDV): korisnik bira koji je, ili registruje novog
+function pickCustomer(cands, d) {
+  return new Promise(res => {
+    const box = $('#ivst'); if (!box) return res(null);
+    box.innerHTML = `<b>U Minimaxu već postoje slični kupci. Koji je „${esc(d.name)}”?</b>
+      <div style="display:grid;gap:6px;margin-top:8px">${cands.map((c, i) => `<button data-pick="${i}" style="text-align:left;${btnS};min-height:auto;padding:8px 10px"><b>${esc(c.Name)}</b>${c.VAT ? ' · ' + esc(c.VAT) : ''}${c.Address || c.City ? '<br><span class="note">' + esc([c.Address, c.City].filter(Boolean).join(', ')) + '</span>' : ''}</button>`).join('')}
+      <button data-pick="new" style="${btnS}">Nijedan – registruj novog kupca</button></div>`;
+    box.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => {
+      const v = b.dataset.pick; const c = v === 'new' ? null : cands[+v];
+      if (c) d.mxName = c.Name;
+      box.innerHTML = '<span class="spin"></span>' + (c ? 'Koristim kupca ' + esc(c.Name) + '…' : 'Registrujem novog kupca…');
+      res(c ? c.CustomerId : null);
+    });
+  });
+}
 async function mxInvoice(col, id, d) {
   const st = t => $('#ivst') && ($('#ivst').innerHTML = '<span class="spin"></span>' + esc(t));
   st('Tražim kupca u Minimaxu…');
-  let cust;
-  try { cust = await mxCall('mx_find_customer', {search: d.vat || d.name}, false); }
-  catch (e) { if (e?.code === 'tool_error' && /not found|unknown tool|no tool/i.test(e.message || '')) throw {code: 'mx_setup', message: 'Minimax za PLANET GLOBAL još nije povezan na serveru. Do tada upišite račun ručno ispod.'}; throw e; }
-  let custId = deepFind(cust, ['CustomerId', 'customerId', 'ID', 'id']);
+  // kupac izabran na prošlom računu za ovog klijenta → odmah taj
+  let custId = d.prof?.mxCustId || null, cust;
+  if (!custId) {
+    try { cust = await mxCall('mx_find_customer', {vat: d.vat, name: d.name}, false); }
+    catch (e) { if (e?.code === 'tool_error' && /not found|unknown tool|no tool/i.test(e.message || '')) throw {code: 'mx_setup', message: 'Minimax za PLANET GLOBAL još nije povezan na serveru. Do tada upišite račun ručno ispod.'}; throw e; }
+    // objekat odgovora (može biti umotan): onaj koji ima CustomerId na vrhu; ne uzimati CustomerId iz liste kandidata
+    const hasKey = (o, k) => !o || typeof o !== 'object' ? null : (k in o && !Array.isArray(o)) ? o : Object.values(o).reduce((r, v) => r || hasKey(v, k), null);
+    const res = hasKey(cust, 'Candidates') || hasKey(cust, 'CustomerId') || {};
+    custId = res.CustomerId || null;
+    const cands = Array.isArray(res.Candidates) ? res.Candidates : [];
+    if (!custId && cands.length) custId = await pickCustomer(cands, d);
+    if (custId) d.mxCustId = custId;
+  }
   if (!custId) {
     st('Kupca nema, registrujem ga…');
     const m = d.addr.match(/(\d{4,5})\s+([^,]+)/);
@@ -1697,6 +1721,7 @@ async function mxInvoice(col, id, d) {
     const r = await mxCall('mx_create_customer', {Name: d.name, Address: d.addr.split(',')[0] || d.addr, PostalCode: m?.[1] || '', City: m?.[2]?.trim() || '', CountryCode: cc, VATNumber: d.vat, Email: d.email}, true);
     custId = deepFind(r, ['CustomerId', 'customerId', 'ID', 'id']);
     if (!custId) throw {code: 'tool_error', message: 'kupac nije registrovan'};
+    d.mxCustId = custId; d.mxName = d.name;
   }
   st('Pravim račun…');
   const v = VAT[d.mode];

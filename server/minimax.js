@@ -104,12 +104,41 @@ function createMinimax() {
   const day = d => (d ? String(d).slice(0, 10) : new Date().toISOString().slice(0, 10)) + "T00:00:00";
 
   const tools = {
-    async mx_find_customer({ search }) {
-      const s = String(search || "").trim(); if (!s) return { CustomerId: null };
-      const list = rows(await call("GET", await O("customers?PageSize=20&SearchString=" + encodeURIComponent(s))));
-      const norm = v => String(v || "").replace(/[\s.-]/g, "").toUpperCase(), ns = norm(s);
-      const c = list.find(x => [x.VATIdentificationNumber, x.TaxNumber].some(v => v && (norm(v) === ns || norm(v).endsWith(ns.replace(/^[A-Z]{2}/, ""))))) || list.find(x => norm(x.Name) === ns) || (list.length === 1 ? list[0] : null);
-      return { CustomerId: c ? c.CustomerId || c.ID : null, Name: c?.Name || "" };
+    // Traži po ID za DDV i po imenu (i po delovima imena, da nađe i kad se neko slovo razlikuje).
+    // Siguran pogodak (isti ID za DDV ili isto ime) → CustomerId; inače Candidates (slični kupci) da korisnik izabere.
+    async mx_find_customer({ search, vat, name }) {
+      const legacy = !vat && !name;
+      vat = String(vat || "").replace(/[\s.-]/g, "").toUpperCase(); name = String(name || "").trim();
+      const s = String(search || "").trim();
+      if (legacy) { if (/^[A-Z]{2}[0-9A-Z]{6,}$/i.test(s.replace(/[\s.-]/g, ""))) vat = s.replace(/[\s.-]/g, "").toUpperCase(); else name = s; }
+      if (!vat && !name) return { CustomerId: null, Candidates: [] };
+      const norm = v => String(v || "").replace(/[\s.-]/g, "").toUpperCase();
+      const LEGAL = /^(gmbh|mbh|co|kg|ag|ug|ohg|doo|d|o|sp|zoo|srl|spa|sas|sarl|sa|bv|nv|ltd|llc|inc|kft|sro|as|oy|ab|internationale?|international|spedition|transport|logistik|logistics|und|and|in|i|niederlassung|the|der|die|das)$/;
+      const toks = v => String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").split(/[^a-z0-9]+/).filter(t => t.length >= 3 && !LEGAL.test(t));
+      const lev = (x, y) => { const d = Array.from({ length: x.length + 1 }, (_, i) => [i]); for (let j = 1; j <= y.length; j++) d[0][j] = j; for (let i = 1; i <= x.length; i++) for (let j = 1; j <= y.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1)); return d[x.length][y.length]; };
+      const near = (x, y) => x === y || (Math.min(x.length, y.length) >= 4 && lev(x, y) <= (Math.max(x.length, y.length) >= 8 ? 2 : 1));
+      const nt = toks(name);
+      const score = c => {
+        const cv = [c.VATIdentificationNumber, c.TaxNumber].map(norm).filter(Boolean);
+        if (vat && cv.some(v => v === vat || v === vat.replace(/^[A-Z]{2}/, "") || v.replace(/^[A-Z]{2}/, "") === vat.replace(/^[A-Z]{2}/, ""))) return 100;
+        if (name && norm(c.Name) === norm(name)) return 90;
+        const ct = toks(c.Name); if (!nt.length || !ct.length) return 0;
+        const hit = nt.filter(t => ct.some(u => near(t, u))).length;
+        return Math.round(70 * hit / Math.min(nt.length, ct.length));
+      };
+      const qs = [...new Set([vat, vat && vat.replace(/^[A-Z]{2}/, ""), name, ...nt.slice(0, 2), ...nt.slice(0, 1).map(t => t.slice(0, 4))].filter(q => q && q.length >= 3))].slice(0, 6);
+      const seen = new Map();
+      for (const q of qs) {
+        let list = []; try { list = rows(await call("GET", await O("customers?PageSize=30&SearchString=" + encodeURIComponent(q)))); } catch (e) { if (q === qs[0]) throw e; }
+        for (const c of list) { const id = c.CustomerId || c.ID; if (id && !seen.has(id)) seen.set(id, c); }
+        if ([...seen.values()].some(c => score(c) >= 90)) break;
+      }
+      const all = [...seen.values()].map(c => ({ c, sc: score(c) })).sort((x, y) => y.sc - x.sc);
+      const sure = all.find(x => x.sc >= 90);
+      if (sure) return { CustomerId: sure.c.CustomerId || sure.c.ID, Name: sure.c.Name || "", Candidates: [] };
+      if (legacy && seen.size === 1 && all[0].sc > 0) return { CustomerId: all[0].c.CustomerId || all[0].c.ID, Name: all[0].c.Name || "", Candidates: [] };
+      const Candidates = all.filter(x => x.sc >= 35).slice(0, 6).map(x => ({ CustomerId: x.c.CustomerId || x.c.ID, Name: x.c.Name || "", VAT: x.c.VATIdentificationNumber || x.c.TaxNumber || "", City: x.c.City || "", Address: x.c.Address || "", Score: x.sc }));
+      return { CustomerId: null, Candidates };
     },
     async mx_create_customer(a) {
       const cc = String(a.CountryCode || "SI").toUpperCase(), vat = String(a.VATNumber || "").replace(/\s/g, "");
