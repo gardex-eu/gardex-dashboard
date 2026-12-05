@@ -55,7 +55,8 @@ function createMinimax() {
   const O = async p => "orgs/" + await orgId() + "/" + p;
   const once = async (k, fn) => cache[k] || (cache[k] = await fn().catch(e => { delete cache[k]; throw e; }));
 
-  const country = cc => once("c" + cc, async () => { const j = await call("GET", await O(`countries/code(${encodeURIComponent(cc)})`)); return j.CountryId || j.ID; });
+  const countryInfo = cc => once("ci" + cc, async () => { const j = await call("GET", await O(`countries/code(${encodeURIComponent(cc)})`)); return { id: j.CountryId || j.ID, name: j.Name || j.Description || j.Code || cc }; });
+  const country = async cc => (await countryInfo(cc)).id;
   const currency = cc => once("cur" + cc, async () => { const j = await call("GET", await O(`currencies/code(${encodeURIComponent(cc)})`)); return j.CurrencyId || j.ID; });
 
   // stopnje DDV: iz .env (šifra) ali po procentu i nazivu
@@ -112,7 +113,9 @@ function createMinimax() {
     },
     async mx_create_customer(a) {
       const cc = String(a.CountryCode || "SI").toUpperCase(), vat = String(a.VATNumber || "").replace(/\s/g, "");
-      const body = { Name: a.Name, Address: a.Address || "-", PostalCode: a.PostalCode || "-", City: a.City || "-", Country: { ID: await country(cc) }, Currency: { ID: await currency("EUR") },
+      // Minimax: "Naziv države mora obstajati" za kupca izvan Slovenije, pa ide i CountryName
+      const ci = await countryInfo(cc);
+      const body = { Name: a.Name, Address: a.Address || "-", PostalCode: a.PostalCode || "-", City: a.City || "-", Country: { ID: ci.id }, ...(cc === "SI" ? {} : { CountryName: ci.name }), Currency: { ID: await currency("EUR") },
         VATIdentificationNumber: vat, TaxNumber: vat.replace(/^[A-Z]{2}/i, ""), SubjectToVAT: vat ? "D" : "N", EInvoiceIssuing: "N" };
       const r = await call("POST", await O("customers"), body, true);
       const id = r.j?.CustomerId || r.j?.ID || idFromLoc(r.headers.get("location"));
