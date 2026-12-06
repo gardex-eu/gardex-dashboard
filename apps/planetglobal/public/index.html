@@ -1649,7 +1649,7 @@ async function saveProf(d) {
   const k = nkey(d.name); if (!k) return;
   const old = S.contacts.find(c => nkey(c.company) === k);
   const c = old ? clone(old) : {id: cid({company: d.name, email: d.email}), company: d.name, type: 'klijent', onList: true, everyH: 48, lastAsked: '', jobs: 0, createdAt: new Date().toISOString()};
-  c.inv = {email: d.email || '', vat: d.vat || '', addr: d.addr || '', payDays: d.payDays || '', mode: d.mode || '', at: today(), mxCustId: d.mxCustId || old?.inv?.mxCustId || '', mxName: d.mxName || old?.inv?.mxName || d.name || '', skPct: d.skonto ? N(d.skPct) || '' : '', skDays: d.skonto ? N(d.skDays) || '' : ''};
+  c.inv = {email: d.email || '', vat: d.vat || '', addr: d.addr || '', payDays: d.payDays || '', mode: d.mode || '', at: today(), mxCustId: d.mxCustId || old?.inv?.mxCustId || '', mxName: d.mxName || old?.inv?.mxName || d.name || '', skPct: skP(d) || ''};
   if (d.vat && !c.vat) c.vat = d.vat; if (d.email && !c.email) c.email = d.email;
   await put('contacts', c);
 }
@@ -1657,31 +1657,26 @@ function invDraft(col, o) {
   const p = invProf(o.client?.name)?.inv || {};
   const m = o.client?.vat ? vatMode(o) : p.mode || vatMode(o), price = N(o.invoiceAmount) || N(o.price);
   return {mode: m, net: price, dateIssued: today(), dateTrans: o.to?.date || o.from?.date || today(), payDays: N(p.payDays) || N(o.payDays) || 30, prof: p,
-    skonto: !!p.skPct, skPct: N(p.skPct) || '', skDays: N(p.skDays) || 14,
+    skonto: !!p.skPct, skPct: N(p.skPct) || '',
     line: `Prevoz / Transport ${o.from?.city || ''} → ${o.to?.city || ''}${o.orderNo ? ', vaš nalog / your order ' + o.orderNo : ''}${o.from?.date ? ', ' + fd(o.from.date) : ''}${col === 'trips' && vName(o.vehicleId)?.plate ? ', vozilo ' + vName(o.vehicleId).plate : ''}`};
 }
-// Skonto (popust za brzo plaćanje): % i rok u danima od datuma računa; ide kao napomena na račun
-const skAmt = (gross, d) => d.skonto && N(d.skPct) > 0 ? Math.round(gross * (1 - N(d.skPct) / 100) * 100) / 100 : null;
-function skNote(gross, d) {
-  const after = skAmt(gross, d); if (after == null) return '';
-  const days = N(d.skDays) || 0, by = days ? fd(addDays(d.dateIssued || today(), days)) : '';
-  const pct = String(N(d.skPct)).replace('.', ',');
-  return days
-    ? `Skonto: pri plačilu v ${days} dneh od datuma računa (do ${by}) lahko odštejete ${pct} % – za plačilo ${eur2(after)}. / Cash discount: if paid within ${days} days of the invoice date (by ${by}), you may deduct ${pct} % – amount payable ${eur2(after)}.`
-    : `Skonto ${pct} % pri takojšnjem plačilu – za plačilo ${eur2(after)}. / Cash discount ${pct} % for immediate payment – amount payable ${eur2(after)}.`;
-}
+// Skonto (popust za brzo plaćanje): % se odbija na samom računu (popust na stavci u Minimaxu), račun se izdaje na manji iznos
+const skP = d => d.skonto && N(d.skPct) > 0 && N(d.skPct) < 100 ? N(d.skPct) : 0;
+const invNet = d => Math.round(N(d.net) * (1 - skP(d) / 100) * 100) / 100;
+const invGross = (d, v) => Math.round(invNet(d) * (1 + v.rate / 100) * 100) / 100;
+const skNote = d => skP(d) ? `Upoštevan skonto ${String(skP(d)).replace('.', ',')} % za hitro plačilo. / Cash discount of ${String(skP(d)).replace('.', ',')} % for prompt payment applied.` : '';
 function openInvoice(col, id) {
   const o = S[col].find(x => x.id === id); if (!o) return;
   const d = invDraft(col, o), c0 = o.client || {}, P = d.prof || {}, c = {...c0, vat: c0.vat || P.vat, email: P.email || c0.email, address: c0.address || P.addr};
   const draw = () => {
-    const v = VAT[d.mode], gross = Math.round(d.net * (1 + v.rate / 100) * 100) / 100;
+    const v = VAT[d.mode], gross = invGross(d, v);
     showOv(`<div class="mh"><h2>Račun · ${esc(c.name || 'klijent')}</h2><button id="x" aria-label="Zatvori">✕</button></div>
     <div class="fg" id="ivf"><label class="f w">Kupac (iz naloga)<input id="iv-name" value="${esc(c.name || '')}"></label><label class="f">ID za DDV / VAT<input id="iv-vat" value="${esc(c.vat || '')}"></label><label class="f">Email za račune<input id="iv-mail" value="${esc(c.email || '')}"></label><label class="f w">Adresa<input id="iv-addr" value="${esc(c.address || '')}"></label>
     <label class="f w">Stavka<input id="iv-line" value="${esc(d.line)}"></label><label class="f">Iznos neto €<input id="iv-net" type="number" step="any" value="${esc(d.net)}"></label><label class="f">DDV<select id="iv-vatm">${Object.entries(VAT).map(([k, x]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${x.label}</option>`).join('')}</select></label>
-    <label class="f">Datum računa<input id="iv-di" type="date" value="${esc(d.dateIssued)}"></label><label class="f">Datum opravljene storitve<input id="iv-dt" type="date" value="${esc(d.dateTrans)}"></label><label class="f">Rok plačila (dana)<input id="iv-pd" type="number" value="${esc(d.payDays)}"></label><div><span class="note">Ukupno za plaćanje</span><div class="fig-n" style="font-size:24px">${eur2(gross)}</div>${skAmt(gross, d) != null ? `<span class="note">sa skontom: <b>${eur2(skAmt(gross, d))}</b></span>` : ''}</div>
+    <label class="f">Datum računa<input id="iv-di" type="date" value="${esc(d.dateIssued)}"></label><label class="f">Datum opravljene storitve<input id="iv-dt" type="date" value="${esc(d.dateTrans)}"></label><label class="f">Rok plačila (dana)<input id="iv-pd" type="number" value="${esc(d.payDays)}"></label><div><span class="note">Ukupno za plaćanje</span><div class="fig-n" style="font-size:24px" id="iv-tot">${eur2(gross)}</div><span class="note" id="iv-skinfo">${skP(d) ? `neto ${eur2(d.net)} − skonto ${String(skP(d)).replace('.', ',')} % = ${eur2(invNet(d))}` : ''}</span></div>
     <label class="f w" style="display:flex;flex-direction:row;align-items:center;gap:8px"><input id="iv-sk" type="checkbox" ${d.skonto ? 'checked' : ''} style="width:auto;min-height:auto"> Skonto (popust za brzo plaćanje)</label>
-    ${d.skonto ? `<label class="f">Skonto %<input id="iv-skp" type="number" step="0.01" min="0" max="100" placeholder="npr. 2" value="${esc(d.skPct)}"></label><label class="f">Ako plate u roku od (dana)<input id="iv-skd" type="number" min="0" placeholder="npr. 14" value="${esc(d.skDays)}"></label>` : ''}</div>
-    ${v.note || skNote(gross, d) ? `<p class="note">Napomena na računu: ${esc([v.note, skNote(gross, d)].filter(Boolean).join(' '))}</p>` : ''}
+    ${d.skonto ? `<label class="f">Skonto % (odbija se na računu)<input id="iv-skp" type="number" step="0.01" min="0" max="99" placeholder="npr. 2" value="${esc(d.skPct)}"></label>` : ''}</div>
+    ${v.note || skNote(d) ? `<p class="note" id="iv-note">Napomena na računu: ${esc([v.note, skNote(d)].filter(Boolean).join(' '))}</p>` : ''}
     ${P.at ? `<p class="note">✓ Podaci kupca (mejl, ID za DDV, adresa, rok, DDV) su popunjeni iz prošlog računa (${esc(fd(P.at))}).</p>` : ''}${o.invVia === 'invotix' ? '<p class="note" style="color:#E0A33A">Invotix još nije povezan sa dashboardom, pa račun ne može da se napravi automatski. Napravite ga u Invotixu, pa broj upišite ispod („Račun već postoji? Upišite ga ručno”). Ili u tabeli izaberite Minimax.</p>' : ''}${d.mode === 'eu' && !String(c.vat || d.vat || '').trim() ? '<p class="note" style="color:#E0A33A">⚠ Obrnjena davčna obveznost: upišite ID za DDV kupca (npr. DE123456789) – mora biti na računu.</p>' : ''}<p class="note" id="ivst">Minimax: kupac se traži po ID za DDV i imenu, a ako ga nema, sam se registruje. Račun se izda, PDF ide na Drive (Racuni) i može odmah da se pošalje klijentu.</p>
     <details style="margin-top:8px"><summary class="note" style="cursor:pointer">Račun već postoji u Minimaxu? Upišite ga ručno</summary><div class="fg" style="margin-top:8px"><label class="f">Broj računa<input id="iv-no"></label><label class="f">PDF računa<input id="iv-file" type="file" accept="application/pdf"></label></div><div class="act" style="justify-content:flex-start"><button id="iv-man">Sačuvaj ručno unet račun</button></div></details>
     <div class="act"><button id="x2">Otkaži</button><button class="pri" id="iv-go" ${mcp && (o.invVia || 'minimax') === 'minimax' ? '' : 'disabled'}>Napravi račun u ${o.invVia === 'invotix' ? 'Invotixu' : 'Minimaxu'}</button></div>`);
@@ -1692,12 +1687,13 @@ function openInvoice(col, id) {
     $('#iv-vat').onchange = auto; $('#iv-addr').onchange = auto;
     $('#iv-net').onchange = () => { read(); draw(); };
     $('#iv-sk').onchange = e => { read(); d.skonto = e.target.checked; draw(); };
-    if ($('#iv-skp')) $('#iv-skp').oninput = $('#iv-skd').oninput = () => { read(); const sel = document.activeElement?.id; draw(); if (sel && $('#' + sel)) { const el = $('#' + sel); el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (_) {} } };
+    // dok se kuca %: samo osveži iznos (bez ponovnog crtanja, da polje ne izgubi fokus); na izlazu iz polja nacrtaj sve
+    if ($('#iv-skp')) { $('#iv-skp').oninput = () => { read(); $('#iv-tot').textContent = eur2(invGross(d, VAT[d.mode])); $('#iv-skinfo').textContent = skP(d) ? `neto ${eur2(d.net)} − skonto ${String(skP(d)).replace('.', ',')} % = ${eur2(invNet(d))}` : ''; }; $('#iv-skp').onchange = () => { read(); draw(); }; }
     $('#iv-di').onchange = () => { read(); draw(); };
     $('#iv-man').onclick = async () => { const no = $('#iv-no').value.trim(); if (!no) return toast('Upišite broj računa.'); read(); await saveInvoice(col, id, d, no, $('#iv-file').files[0] || null); };
     $('#iv-go').onclick = async e => { read(); e.target.disabled = true; $('#ivst').innerHTML = '<span class="spin"></span>Povezujem se sa Minimaxom…'; try { await mxInvoice(col, id, d); } catch (er) { e.target.disabled = false; $('#ivst').textContent = mxErr(er); } };
   };
-  const read = () => { if (!$('#iv-net')) return; Object.assign(d, {name: $('#iv-name').value.trim(), vat: $('#iv-vat').value.trim(), email: $('#iv-mail').value.trim(), addr: $('#iv-addr').value.trim(), line: $('#iv-line').value, net: N($('#iv-net').value), dateIssued: $('#iv-di').value, dateTrans: $('#iv-dt').value, payDays: N($('#iv-pd').value)}); if ($('#iv-skp')) Object.assign(d, {skPct: $('#iv-skp').value, skDays: $('#iv-skd').value}); };
+  const read = () => { if (!$('#iv-net')) return; Object.assign(d, {name: $('#iv-name').value.trim(), vat: $('#iv-vat').value.trim(), email: $('#iv-mail').value.trim(), addr: $('#iv-addr').value.trim(), line: $('#iv-line').value, net: N($('#iv-net').value), dateIssued: $('#iv-di').value, dateTrans: $('#iv-dt').value, payDays: N($('#iv-pd').value)}); if ($('#iv-skp')) d.skPct = $('#iv-skp').value; };
   draw(); read();
 }
 const mxErr = e => e?.code === 'tool_error' ? 'Minimax je odbio: ' + String(e.message || '').slice(0, 200) : ['server_not_connected', 'not_in_manifest', 'needs_reauth'].includes(e?.code) ? 'Minimax nije povezan na serveru.' : e?.code === 'mx_setup' ? e.message : 'Minimax greška (' + (e?.code || e?.message || '?') + '). Ništa nije izdato ako se račun ne vidi u Minimaxu.';
@@ -1743,7 +1739,7 @@ async function mxInvoice(col, id, d) {
   }
   st('Pravim račun…');
   const v = VAT[d.mode];
-  const inv = await mxCall('mx_create_invoice', {CustomerId: custId, DateIssued: d.dateIssued, DateTransaction: d.dateTrans, DateDue: addDays(d.dateIssued, d.payDays), Currency: 'EUR', VatRatePercent: v.rate, Rows: [{Name: d.line, Quantity: 1, Price: d.net}], Note: [v.note, skNote(Math.round(d.net * (1 + v.rate / 100) * 100) / 100, d)].filter(Boolean).join('\n')}, true);
+  const inv = await mxCall('mx_create_invoice', {CustomerId: custId, DateIssued: d.dateIssued, DateTransaction: d.dateTrans, DateDue: addDays(d.dateIssued, d.payDays), Currency: 'EUR', VatRatePercent: v.rate, Rows: [{Name: d.line, Quantity: 1, Price: d.net, DiscountPercent: skP(d)}], Note: [v.note, skNote(d)].filter(Boolean).join('\n')}, true);
   const invId = deepFind(inv, ['IssuedInvoiceId', 'ID', 'id']), rowVer = deepFind(inv, ['RowVersion', 'rowVersion']);
   if (!invId) throw {code: 'tool_error', message: 'račun nije napravljen'};
   st('Izdajem račun i pravim PDF…');
@@ -1756,9 +1752,9 @@ async function mxInvoice(col, id, d) {
 async function saveInvoice(col, id, d, no, file, mxId) {
   const x = clone(S[col].find(y => y.id === id));
   const v = VAT[d.mode];
-  const gross = Math.round(d.net * (1 + v.rate / 100) * 100) / 100, sk = skAmt(gross, d);
+  const gross = invGross(d, v);
   Object.assign(x, {invoiceNo: no, invoiceDate: d.dateIssued, invoiceAmount: gross, payDays: d.payDays, minimaxId: mxId || x.minimaxId || '',
-    skonto: sk != null ? {pct: N(d.skPct), days: N(d.skDays) || 0, amount: sk, until: N(d.skDays) ? addDays(d.dateIssued, N(d.skDays)) : d.dateIssued} : null});
+    invoiceSkonto: skP(d) ? {pct: skP(d), net: N(d.net), netAfter: invNet(d)} : null});
   x.client = {...(x.client || {}), name: d.name || x.client?.name, vat: d.vat || x.client?.vat, email: d.email || x.client?.email, address: d.addr || x.client?.address};
   await put(col, x); hideOv();
   try { await saveProf(d); } catch (_) {}

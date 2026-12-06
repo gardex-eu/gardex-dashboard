@@ -157,8 +157,10 @@ function createMinimax() {
       if (!cName && cust.Country?.ID) { try { const c = await call("GET", await O("countries/" + cust.Country.ID)); cName = c.Name || c.Description || c.Code || ""; } catch (_) {} }
       if (!cName) cName = cust.Country?.Name || "";
       const [vat, it, tpl, pm, cur] = await Promise.all([vatRate(Number(a.VatRatePercent) || 0, a.Note), item(), templates(), payMethod(), currency(a.Currency || "EUR")]);
-      const rowsIn = (a.Rows || []).map((r, i) => ({ RowNumber: i + 1, Item: { ID: it.id }, ItemName: String(r.Name || "Prevoz").slice(0, 250), Description: String(r.Name || ""), Quantity: Number(r.Quantity) || 1, UnitOfMeasurement: it.unit, Price: Number(r.Price) || 0, VatRate: { ID: vat.id }, VATPercent: vat.percent }));
-      const total = rowsIn.reduce((s, r) => s + r.Price * r.Quantity, 0) * (1 + vat.percent / 100);
+      const rowsIn = (a.Rows || []).map((r, i) => ({ RowNumber: i + 1, Item: { ID: it.id }, ItemName: String(r.Name || "Prevoz").slice(0, 250), Description: String(r.Name || ""), Quantity: Number(r.Quantity) || 1, UnitOfMeasurement: it.unit, Price: Number(r.Price) || 0, VatRate: { ID: vat.id }, VATPercent: vat.percent,
+        // popust na stavci (npr. skonto): procenat i iznos u valuti
+        ...(Number(r.DiscountPercent) > 0 ? { DiscountPercent: Number(r.DiscountPercent), Discount: Math.round((Number(r.Price) || 0) * (Number(r.Quantity) || 1) * Number(r.DiscountPercent)) / 100 } : {}) }));
+      const total = rowsIn.reduce((s, r) => s + r.Price * r.Quantity * (1 - (r.DiscountPercent || 0) / 100), 0) * (1 + vat.percent / 100);
       const body = {
         InvoiceType: "R", Customer: { ID: Number(a.CustomerId) || a.CustomerId }, Currency: { ID: cur },
         DateIssued: day(a.DateIssued), DateTransaction: day(a.DateTransaction || a.DateIssued), DateTransactionFrom: day(a.DateTransaction || a.DateIssued), DateDue: day(a.DateDue || a.DateIssued),
