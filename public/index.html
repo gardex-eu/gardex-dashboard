@@ -208,6 +208,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:
       <a href="#prodaja" data-v="prodaja">Prodaja <span id="b-prodaja"></span></a>
       <a href="#lager" data-v="lager">Lager <span id="b-lager"></span></a>
       <a href="#leadovi" data-v="leadovi">Leadovi <span id="b-leadovi"></span></a>
+      <a href="#ponude" data-v="ponude">Ponude <span id="b-ponude"></span></a>
       <a href="#dokumenti" data-v="dokumenti">Računi i dobavnice</a>
       <a href="#pozivi" data-v="pozivi">Pozivi <span id="b-pozivi"></span></a>
       <a href="#oglasi" data-v="oglasi">Oglasi <span id="b-oglasi"></span></a>
@@ -258,7 +259,7 @@ const KATEG = ["Metalne sklopive garaže","Kontejnerske kućice","SPC zidni pane
 const PLACANJE = ["Uplata na račun (TRR)","Kartica","Gotovina","Pouzeće","Avans + ostatak"];
 
 /* ---------- stanje ---------- */
-const S = {products:[],orders:[],leads:[],docs:[],ads:[],moves:[],reports:[],calls:[],todos:[],recs:[],listings:[],msgs:[],inbox:{},mxr:[],posts:[],camps:[],mk:{},firma:{},sync:{},oglasCfg:{}};
+const S = {ponude:[],ponCfg:{},products:[],orders:[],leads:[],docs:[],ads:[],moves:[],reports:[],calls:[],todos:[],recs:[],listings:[],msgs:[],inbox:{},mxr:[],posts:[],camps:[],mk:{},firma:{},sync:{},oglasCfg:{}};
 const loaded = {};
 let db = null, downloads = null, canWrite = true, view = "pregled";
 
@@ -368,6 +369,8 @@ function alerts(){
   const out = [];
   openLeads().sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt))).slice(0,5).forEach(l => { const m = mins(l.createdAt); out.push([m>120?"bad":"warn", `Lead <b>${esc(l.ime)}</b> (${esc(l.izvor)}) čeka odgovor ${dur(m)}`, "leadovi"]); });
   const t = today();
+  (S.ponude||[]).filter(x=>x.status==="nacrt").slice(0,4).forEach(x => out.push([mins(x.createdAt)>240?"bad":"warn", `Ponuda za <b>${esc(ponKupac(x))}</b> (${esc(ponStavkeTxt(x)||"bez stavki")}) čeka tvoje odobrenje`, "ponude"]));
+  (S.ponude||[]).filter(x=>x.status==="greska"||(x.greska&&x.status==="nacrt")).slice(0,2).forEach(x => out.push(["bad", `Ponuda za <b>${esc(ponKupac(x))}</b> nije poslata: ${esc(x.greska||"")}`, "ponude"]));
   S.msgs.filter(m => m.status==="novo" && !isInbox(m)).slice(0,4).forEach(m => { const pl=platf(m.platforma); out.push([mins(m.at)>240?"bad":"warn", `Kupac <b>${esc(m.kupac||"nepoznat")}</b> na ${esc(pl.naziv)} čeka odgovor ${dur(mins(m.at))}`, "oglasi"]); });
   S.msgs.filter(m => isInbox(m) && m.status==="greska").slice(0,3).forEach(m => out.push(["bad", `Odgovor za <b>${esc(m.kupac||"kupca")}</b> (${esc(platf(m.platforma).naziv)}) nije poslat: ${esc(m.greska||"greška")}`, "leadovi"]));
   S.calls.filter(c => c.status==="novo"||c.status==="ponuda_treba").slice(0,4).forEach(c => out.push([c.ishod==="reklamacija"||mins(c.at)>1440?"bad":"warn", `Poziv: <b>${esc(c.ime||c.telefon||"nepoznat")}</b>${c.interes?" ("+esc(c.interes)+")":""} ${c.status==="ponuda_treba"?"čeka ponudu":"nije pregledan"} · ${dur(mins(c.at))}`, "pozivi"]));
@@ -470,7 +473,7 @@ function vLeadovi(){
     <td>${sel(Object.entries(STATUS_L).map(([k,v])=>[k,v[0]]), l.status, `class="inl" data-lst="${esc(l.id)}"`)}</td>
     <td class="sub">${l.odgovorenoAt?"za "+dur(mins(l.createdAt,l.odgovorenoAt)):"—"}</td>
     <td class="sub">${l.sledeciKorak?`<span class="pill ${l.sledeciKorak<=today()?"warn":""}">${esc(fdate(l.sledeciKorak))}</span>`:"—"}</td>
-    <td><div class="row">${l.status==="novo"?`<button class="btn s p" data-act="answered" data-id="${esc(l.id)}">Odgovoreno</button>`:""}${l.status!=="kupio"?`<button class="btn s" data-act="leadOrder" data-id="${esc(l.id)}">→ Porudžbina</button>`:""}<button class="btn s" data-act="editLead" data-id="${esc(l.id)}">Izmeni</button></div></td></tr>`;}).join("")}</tbody></table></div>` : `<div class="empty">Nema leadova za ovaj filter.</div>`;
+    <td><div class="row">${l.status==="novo"?`<button class="btn s p" data-act="answered" data-id="${esc(l.id)}">Odgovoreno</button>`:""}${l.status!=="kupio"&&l.status!=="izgubljen"?`<button class="btn s" data-act="ponFromLead" data-id="${esc(l.id)}">Ponuda</button>`:""}${l.status!=="kupio"?`<button class="btn s" data-act="leadOrder" data-id="${esc(l.id)}">→ Porudžbina</button>`:""}<button class="btn s" data-act="editLead" data-id="${esc(l.id)}">Izmeni</button></div></td></tr>`;}).join("")}</tbody></table></div>` : `<div class="empty">Nema leadova za ovaj filter.</div>`;
   return h + `</div>`;
 }
 
@@ -481,7 +484,7 @@ function inboxPanel(){
   const ceka = all.filter(m=>m.status==="novo").length;
   const st = ib.lastRun ? `<span class="pill ${ib.status==="greska"?"bad":"ok"}">${ib.status==="greska"?"Greška":"Radi"}</span> <span class="sub">poslednja provera ${esc(fdate(ib.lastRun)+" "+ftime(ib.lastRun))}${ib.poruka?" · "+esc(ib.poruka):""}</span>` : `<span class="pill warn">Čeka prvo pokretanje</span> <span class="sub">agent proverava poruke svakog sata od 8 do 20h</span>`;
   const win = m => { if(m.platforma==="email") return ""; if(m.status!=="novo"&&m.status!=="odobreno"&&m.status!=="greska") return ""; const left = 24*60 - mins(m.at); return left<=0 ? `<span class="pill bad">24h prozor istekao</span>` : `<span class="pill ${left<240?"bad":left<720?"warn":""}">još ${dur(left)} za odgovor</span>`; };
-  let h = `<div class="panel" style="margin-bottom:16px"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h3 style="margin:0">Inbox · Messenger, Instagram i Email ${ceka?`<span class="pill bad">${ceka} čeka</span>`:""}</h3><div class="row"><a class="btn s" href="${esc(INBOX_PL[0].url)}" target="_blank" rel="noopener">Meta inbox ↗</a><a class="btn s" href="${esc(INBOX_PL[2].url)}" target="_blank" rel="noopener">Gmail ↗</a></div></div>
+  let h = `<div class="panel" style="margin-bottom:16px"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h3 style="margin:0">Inbox · Messenger, Instagram i Email ${ceka?`<span class="pill bad">${ceka} čeka</span>`:""}</h3><div class="row"><a class="btn s" href="${esc(INBOX_PL[0].url)}" target="_blank" rel="noopener">Meta inbox ↗</a><a class="btn s" href="${esc(INBOX_PL[3].url)}" target="_blank" rel="noopener">Gmail ↗</a></div></div>
   <div style="margin-bottom:10px"><b>Inbox agent:</b> ${st}</div>`;
   h += list.length ? `<div class="tw"><table><thead><tr><th>Poslednja poruka</th><th>Kanal</th><th>Kupac</th><th>Poruka</th><th>Status</th><th></th></tr></thead><tbody>${list.map(m=>`<tr><td class="m">${esc(fdate(m.at))} ${esc(ftime(m.at))}<div>${win(m)}</div></td>
     <td><span class="pill ${m.platforma==="instagram-dm"?"acc":m.platforma==="email"?"ok":""}">${esc(platf(m.platforma).naziv)}</span></td>
@@ -772,6 +775,196 @@ Gardex · ${f.naziv||"RENE GROUP d.o.o."}${f.tel?"\n"+f.tel:""}${f.email?"\n"+f.
 
 
 
+/* ---------- ponude ---------- */
+// Agent pravi nacrt kad kupac traži ponudu; ovde se proverava, menja i odobrava. Server pravi PDF i šalje.
+const STATUS_PON = {nacrt:["Čeka odobrenje","warn"], poslata:["Poslata · čeka kupca","acc"], prihvacena:["Prihvaćena · predračun","ok"], odbijena:["Odbijena",""], istekla:["Istekla",""]};
+const PON_JEZICI = [["sl","Slovenački"],["sr","Srpski"],["hr","Hrvatski"],["de","Nemački"],["en","Engleski"],["it","Italijanski"]];
+const DRZAVE = [["SI","Slovenija"],["HR","Hrvatska"],["AT","Austrija"],["DE","Nemačka"],["IT","Italija"],["HU","Mađarska"],["RS","Srbija"],["BA","Bosna i Hercegovina"],["ME","Crna Gora"],["MK","Severna Makedonija"],["CZ","Češka"],["SK","Slovačka"],["PL","Poljska"],["CH","Švajcarska"],["FR","Francuska"],["NL","Holandija"],["BE","Belgija"]];
+const EU_VAT = {AT:20,BE:21,BG:20,HR:25,CY:19,CZ:21,DK:25,EE:24,FI:25.5,FR:20,DE:19,GR:24,EL:24,HU:27,IE:23,IT:22,LV:21,LT:21,LU:17,MT:18,NL:21,PL:23,PT:23,RO:21,SK:23,SI:22,ES:21,SE:25};
+const DDV_TXT = {SI:"DDV 22 % (kupac iz Slovenije)", EUB:"0 % – firma iz EU sa ID za DDV", OSS:"DDV države kupca (fizičko lice iz EU)", EX:"0 % – kupac izvan EU (izvoz)"};
+const r2c = v => Math.round((Number(v)||0)*100)/100;
+const ponDdv = (cc, pib) => { cc = String(cc||"SI").toUpperCase()||"SI"; if(cc==="SI") return {kind:"SI",pct:22}; if(!EU_VAT[cc]) return {kind:"EX",pct:0}; return String(pib||"").replace(/\s/g,"") ? {kind:"EUB",pct:0} : {kind:"OSS",pct:EU_VAT[cc]}; };
+const ponCfg = () => ({cenaKm:2, vaziDana:14, ...(S.ponCfg||{})});
+// isti obračun kao na serveru (server/ponuda.js)
+function ponCalc(p){
+  const ddv = ponDdv((p.kupac||{}).drzava || (p.isporuka||{}).drzava || "SI", (p.kupac||{}).pib);
+  const rows = (p.stavke||[]).filter(s=>num(s.kol)>0).map(s=>({...s, iznos:r2c(r2c(num(s.neto))*num(s.kol)*(1-Math.min(100,Math.max(0,num(s.popust)))/100))}));
+  const is = p.isporuka||{}; let dost = null;
+  if(is.nacin==="dostava"){ const km=Math.ceil(num(is.km)), ck=num(is.cenaKm)||num(ponCfg().cenaKm)||2; dost = {km, ck, iznos: is.cenaRucno!==undefined && is.cenaRucno!==null && is.cenaRucno!=="" ? r2c(num(is.cenaRucno)) : r2c(km*2*ck)}; }
+  const neto = r2c(rows.reduce((a,r)=>a+r.iznos,0)+(dost?dost.iznos:0)), porez = r2c(neto*ddv.pct/100);
+  return {rows, dost, ddv, neto, porez, ukupno:r2c(neto+porez)};
+}
+const ponKupac = p => ((p.kupac||{}).firma || (p.kupac||{}).ime || "kupac");
+const ponStavkeTxt = p => (p.stavke||[]).filter(s=>num(s.kol)>0).map(s=>nf2.format(num(s.kol))+"× "+(s.naziv||prodName(s.productId))).join(", ");
+async function ponApi(id, act, body){
+  const r = await fetch("/api/ponude/"+encodeURIComponent(id)+"/"+act, {method:"POST", headers:{"X-Gardex":"1","Content-Type":"application/json"}, body:JSON.stringify(body||{}), credentials:"same-origin"});
+  let j = {}; try{ j = await r.json(); }catch(_){}
+  if(!r.ok && !j.message) j.message = "HTTP "+r.status;
+  return j;
+}
+
+let fPon = "aktivne";
+function vPonude(){
+  const all = S.ponude||[], k30 = new Set(daysBack(30));
+  const nac = all.filter(p=>p.status==="nacrt"), pos = all.filter(p=>p.status==="poslata");
+  const p30 = all.filter(p=>p.poslataAt && k30.has(dkey(p.poslataAt))), pri30 = p30.filter(p=>p.status==="prihvacena");
+  let list = [...all];
+  if(fPon==="aktivne") list = list.filter(p=>p.status==="nacrt"||p.status==="poslata"); else if(fPon!=="sve") list = list.filter(p=>p.status===fPon);
+  const ord = {nacrt:0, poslata:1};
+  list.sort((a,b)=>((ord[a.status]??2)-(ord[b.status]??2)) || String(b.poslataAt||b.createdAt).localeCompare(String(a.poslataAt||a.createdAt)));
+  const cfg = ponCfg();
+  let h = `<div class="head"><div><h1>Ponude</h1><p>Kad kupac traži ponudu (mejl, Messenger, Instagram, WhatsApp, sajt), agent ovde pravi nacrt. Ti proveriš, po potrebi izmeniš i klikneš „Odobri i pošalji”. Ponuda ide kao PDF na jeziku kupca.</p></div><button class="btn p" data-act="ponNew">+ Nova ponuda</button></div>`;
+  h += `<section class="tiles">${tile("Čeka odobrenje", String(nac.length), nac.length?"najstarija "+dur(nac.reduce((a,p)=>Math.max(a,mins(p.createdAt)),0)):"nema", nac.length?"warn":"ok")}${tile("Poslate, čeka se kupac", String(pos.length), pos.length?rsd(pos.reduce((a,p)=>a+num(p.ukupno),0)):"—")}${tile("Prihvaćene (30 d)", String(pri30.length), "od "+p30.length+" poslatih")}${tile("Vrednost poslatih (30 d)", rsd(p30.reduce((a,p)=>a+num(p.ukupno),0)), "sa DDV")}</section>`;
+  h += `<div class="panel"><div class="row" style="margin-bottom:10px">${sel([["aktivne","Aktivne"],["sve","Sve"],...Object.entries(STATUS_PON).map(([k,v])=>[k,v[0]])], fPon, 'class="inl" id="f-pon"')}</div>`;
+  h += list.length ? `<div class="tw"><table><thead><tr><th>Ponuda</th><th>Kupac</th><th>Stavke</th><th>Isporuka</th><th class="n">Iznos</th><th>Status</th><th></th></tr></thead><tbody>${list.map(p=>{ const c=ponCalc(p), is=p.isporuka||{}; return `<tr>
+    <td class="m">${p.broj?esc(p.broj):'<span class="sub">nacrt</span>'}<div class="sub">${esc(fdate(p.poslataAt||p.createdAt))}${p.izvor?" · "+esc(p.izvor):""}</div></td>
+    <td>${esc(ponKupac(p))}<div class="sub">${esc([(p.kupac||{}).mesto,(p.kupac||{}).drzava].filter(Boolean).join(", "))}${p.jezik?" · "+esc(String(p.jezik).toUpperCase()):""}</div></td>
+    <td>${esc(ponStavkeTxt(p)||"—")}</td>
+    <td class="sub">${is.nacin==="dostava"?esc((is.mesto||"?")+(num(is.km)?" · "+num(is.km)+" km":" · km nisu izračunati")):"Preuzimanje u Kamniku"}</td>
+    <td class="n m">${rsd(p.status==="nacrt"?c.ukupno:num(p.ukupno)||c.ukupno)}</td>
+    <td>${pill(STATUS_PON,p.status)}${p.greska?`<div class="sub" style="color:var(--bad)">${esc(p.greska)}</div>`:""}${p.status==="poslata"&&p.vaziDo&&p.vaziDo<today()?'<div class="sub">rok važenja prošao</div>':""}</td>
+    <td><button class="btn s ${p.status==="nacrt"?"p":""}" data-act="ponOpen" data-id="${esc(p.id)}">${p.status==="nacrt"?"Proveri":"Otvori"}</button></td></tr>`; }).join("")}</tbody></table></div>` : `<div class="empty">${all.length?"Nema ponuda za ovaj filter.":"Još nema ponuda. Kad kupac zatraži ponudu, agent je ovde pripremi. Ponudu možeš napraviti i sam, ili iz leada, poziva ili poruke."}</div>`;
+  h += `</div><div class="panel" style="margin-top:16px"><h3 style="margin-top:0">Podešavanja ponuda</h3><form id="frm-pcfg" class="fg">
+    <label class="f">Dostava: cena po km (€, bez DDV)<input id="pc-km" inputmode="decimal" value="${esc(cfg.cenaKm)}"></label>
+    <label class="f">Ponuda važi (dana)<input id="pc-dana" inputmode="numeric" value="${esc(cfg.vaziDana)}"></label>
+    <div style="align-self:end"><button class="btn" type="submit">Sačuvaj</button></div></form>
+    <p class="note">Dostava = kilometri od Ljubljane do mesta isporuke × 2 (tamo i nazad) × cena po km. Kilometre računa server po putu (OpenStreetMap), a možeš ih i upisati ručno. Montaža nije u ponudi: na PDF-u piše da se njena cena javlja naknadno. Kontejnerske kućice agent ne nudi automatski, jer se rade po želji kupca.</p></div>`;
+  return h;
+}
+
+function ponProdOpts(id){
+  return `<option value="">— proizvod iz Lagera —</option>${KATEG.map(k=>{ const ps=S.products.filter(p=>(p.kategorija||"Ostalo")===k); return ps.length?`<optgroup label="${esc(k)}">${ps.map(p=>`<option value="${esc(p.id)}" ${p.id===id?"selected":""}>${esc(p.naziv)}${num(p.cena)?" · "+rsd(p.cena):" · cena na upit"}</option>`).join("")}</optgroup>`:""; }).join("")}`;
+}
+function ponRow(s){
+  s = s || {kol:1, jedinica:"kom"};
+  return `<div class="pon-it panel" style="padding:10px;margin-top:8px;background:var(--bg)"><div class="fg">
+    <label class="f" style="grid-column:1/-1">Proizvod<select class="pi-p">${ponProdOpts(s.productId)}</select></label>
+    <label class="f" style="grid-column:1/-1">Naziv na ponudi (na jeziku kupca)<input class="pi-n" value="${esc(s.naziv||"")}"></label>
+    <label class="f" style="grid-column:1/-1">Opis (boja, vrata, dimenzije…)<input class="pi-o" value="${esc(s.opis||"")}"></label>
+    <label class="f">Količina<input class="pi-k" inputmode="decimal" value="${esc(s.kol??1)}"></label>
+    <label class="f">Jedinica${sel(["kom","m²","m","paket"], s.jedinica||"kom", 'class="pi-j"')}</label>
+    <label class="f">Cena bez DDV (€)<input class="pi-c" inputmode="decimal" value="${esc(s.neto??"")}"></label>
+    <label class="f">Popust %<input class="pi-d" inputmode="decimal" value="${esc(s.popust||"")}"></label>
+  </div><div class="row" style="justify-content:space-between;margin-top:6px"><span class="sub pi-t">—</span><button type="button" class="btn s danger" data-act="ponRmRow">Ukloni stavku</button></div></div>`;
+}
+function ponForm(p){
+  p = p ? JSON.parse(JSON.stringify(p)) : {};
+  const isNew = !p.id, k = p.kupac||{}, is = p.isporuka||{nacin:"dostava"}, cfg = ponCfg();
+  const locked = p.status && p.status!=="nacrt" && p.status!=="poslata";
+  const m = p.msgId ? S.msgs.find(x=>x.id===p.msgId) : null, ld = p.leadId ? S.leads.find(x=>x.id===p.leadId) : null;
+  const emailOf = () => val("pn-em") || (m&&m.platforma==="email" ? (String(m.kontakt||"").match(/[^\s<>]+@[^\s<>]+/)||[""])[0] : "");
+  modal(`<h2>${p.broj?"Ponuda "+esc(p.broj):isNew?"Nova ponuda":"Nacrt ponude"} · ${esc(ponKupac(p))}</h2>
+  ${p.status?`<p class="sub">${pill(STATUS_PON,p.status)} ${p.izvor?"· izvor: "+esc(p.izvor):""}${p.agentNapomena?" · "+esc(p.agentNapomena):""}${p.poslataAt?" · poslata "+esc(fdate(p.poslataAt)+" "+ftime(p.poslataAt))+(p.poslataNa?" na "+esc(p.poslataNa):"")+(p.poslataVia?" ("+esc(p.poslataVia)+")":""):""}</p>`:""}
+  ${p.greska?`<div class="banner" style="background:var(--bad-soft);color:var(--bad)">${esc(p.greska)}</div>`:""}
+  ${m?`<div class="panel" style="background:var(--bg);margin-bottom:12px"><div class="sub">Poruka kupca · ${esc(platf(m.platforma).naziv)} · ${esc(fdate(m.at)+" "+ftime(m.at))}</div><div class="msg-txt">${esc(String(m.poruka||"").slice(0,700))}</div></div>`:ld?`<p class="sub">Lead: ${esc(ld.ime)} · ${esc(ld.izvor||"")}${ld.poruka?" · "+esc(String(ld.poruka).slice(0,160)):""}</p>`:""}
+  <form id="frm-pon"><h3 style="margin:6px 0 8px">Kupac</h3><div class="fg">
+    <label class="f">Ime i prezime<input id="pn-ime" value="${esc(k.ime||"")}"></label>
+    <label class="f">Firma (ako je firma)<input id="pn-fi" value="${esc(k.firma||"")}"></label>
+    <label class="f">ID za DDV (firme iz EU)<input id="pn-pib" value="${esc(k.pib||"")}"></label>
+    <label class="f">Email<input id="pn-em" type="email" value="${esc(k.email||"")}"></label>
+    <label class="f">Telefon<input id="pn-tel" value="${esc(k.tel||"")}"></label>
+    <label class="f">Jezik ponude${sel(PON_JEZICI, p.jezik||"sl", 'id="pn-lang"')}</label>
+    <label class="f" style="grid-column:1/-1">Adresa (ulica i broj)<input id="pn-adr" value="${esc(k.adresa||"")}"></label>
+    <label class="f">Poštanski broj<input id="pn-pos" value="${esc(k.posta||"")}"></label>
+    <label class="f">Mesto<input id="pn-mes" value="${esc(k.mesto||"")}"></label>
+    <label class="f">Država${sel(DRZAVE, String(k.drzava||"SI").toUpperCase(), 'id="pn-dr"')}</label>
+  </div>
+  <h3 style="margin:16px 0 0">Stavke</h3><div id="pn-items">${(p.stavke&&p.stavke.length?p.stavke:[null]).map(ponRow).join("")}</div>
+  <div class="row" style="margin-top:8px"><button type="button" class="btn s" data-act="ponAddRow">+ Stavka</button></div>
+  <h3 style="margin:16px 0 8px">Isporuka</h3><div class="fg">
+    <label class="f">Način${sel([["dostava","Dostava (od Ljubljane)"],["preuzimanje","Preuzimanje u Kamniku"]], is.nacin||"dostava", 'id="pn-nac"')}</label>
+    <label class="f pn-d">Adresa isporuke (ako nije ista)<input id="pn-iadr" value="${esc(is.adresa||"")}"></label>
+    <label class="f pn-d">Mesto isporuke<input id="pn-imes" value="${esc(is.mesto||k.mesto||"")}"></label>
+    <label class="f pn-d">Država isporuke${sel(DRZAVE, String(is.drzava||k.drzava||"SI").toUpperCase(), 'id="pn-idr"')}</label>
+    <label class="f pn-d">Km od Ljubljane (u jednom smeru)<span class="row" style="flex-wrap:nowrap"><input id="pn-km" inputmode="numeric" value="${esc(is.km||"")}" style="flex:1"><button type="button" class="btn s" data-act="ponKm">Izračunaj</button></span></label>
+    <label class="f pn-d">Cena po km (€)<input id="pn-ck" inputmode="decimal" value="${esc(is.cenaKm||cfg.cenaKm)}"></label>
+    <label class="f pn-d">Cena dostave ručno (prazno = km × 2 × cena)<input id="pn-cr" inputmode="decimal" value="${esc(is.cenaRucno??"")}"></label>
+  </div><p class="sub" id="pn-kmst"></p>
+  <label class="f" style="margin-top:12px">Napomena na ponudi (opciono)<textarea id="pn-nap" style="min-height:60px">${esc(p.napomena||"")}</textarea></label>
+  <div class="panel" style="margin-top:12px" id="pn-tot"></div>
+  ${p.status==="poslata"||p.status==="prihvacena"?`<div class="panel" style="margin-top:12px"><div class="row" style="justify-content:space-between"><span><b>${esc(p.broj||"")}</b> · ${esc(rsd(num(p.ukupno)))}${p.vaziDo?" · važi do "+esc(fdate(p.vaziDo)):""}</span><span class="row">${p.link?`<a class="btn s" href="${esc(p.link)}" target="_blank" rel="noopener">PDF ↗</a><button type="button" class="btn s" data-act="ponCopy" data-id="${esc(p.link)}">Kopiraj link</button>`:""}</span></div>${p.predracunBroj?`<p class="sub" style="margin-top:8px">Predračun u Minimaxu: <b>${esc(p.predracunBroj)}</b>${p.predracunToken?` · <a href="/d/${esc(p.predracunToken)}" target="_blank" rel="noopener">PDF</a>`:""}${p.predracunPoslatNa?" · poslat na "+esc(p.predracunPoslatNa):""}</p>`:""}</div>`:""}
+  ${!locked?`<div class="panel" style="margin-top:12px"><label class="f">Pošalji preko<select id="pn-kanal"></select></label><p class="sub" id="pn-st" style="margin-top:6px"></p></div>`:""}
+  <div class="acts">${p.id&&(p.status==="nacrt"||!p.status)?`<button type="button" class="btn danger" data-act="ponDel" data-id="${esc(p.id)}">Obriši</button>`:""}<button type="button" class="btn" data-act="close">Zatvori</button>
+    ${!locked?`<button type="button" class="btn" data-act="ponSave">Sačuvaj</button><button type="button" class="btn" data-act="ponPdf">Pregled PDF</button>`:""}
+    ${p.status==="poslata"?`<button type="button" class="btn" data-act="ponNo">Kupac odbio</button><button type="button" class="btn" data-act="ponAccept">Kupac prihvatio → predračun</button>`:""}
+    ${!locked?`<button type="button" class="btn p" data-act="ponSend">${p.status==="poslata"?"Pošalji ponovo":"Odobri i pošalji"}</button>`:""}</div></form>`);
+  window.__pon = p;
+  const box = $("#pn-items");
+  const kanali = () => {
+    const ks = $("#pn-kanal"); if(!ks) return;
+    const cur = ks.value, em = emailOf(), opts = [];
+    if(m && m.platforma!=="email") opts.push(["poruka", "Kao odgovor u "+platf(m.platforma).naziv+" (link do PDF-a)"]);
+    opts.push(["email", em ? "Mejlom sa PDF-om na "+em : "Mejlom (upiši email kupca gore)"]);
+    opts.push(["link", "Samo napravi PDF i link (šaljem sam)"]);
+    ks.innerHTML = opts.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join("");
+    ks.value = opts.some(o=>o[0]===cur) ? cur : opts[0][0];
+  };
+  const recalc = () => {
+    const q = ponRead(), c = ponCalc(q);
+    box.querySelectorAll(".pon-it").forEach((r,i)=>{ const s=q.stavke[i]; const t=r.querySelector(".pi-t"); if(t) t.textContent = s && num(s.kol) ? `Iznos: ${rsd(r2c(num(s.neto)*num(s.kol)*(1-num(s.popust)/100)))} bez DDV${num(s.neto)?` · sa DDV 22 %: ${rsd(num(s.neto)*1.22)} po ${s.jedinica||"kom"}`:""}` : "—"; });
+    document.querySelectorAll("#frm-pon .pn-d").forEach(el=>el.style.display = q.isporuka.nacin==="dostava" ? "" : "none");
+    $("#pn-tot").innerHTML = `<div class="row" style="justify-content:space-between"><span class="sub">${esc(DDV_TXT[c.ddv.kind])}${c.ddv.kind==="OSS"?" "+c.ddv.pct+" %":""}</span><span class="sub">${c.dost?`Dostava ${c.dost.km} km × 2 × ${nf2.format(c.dost.ck)} € = <b>${rsd(c.dost.iznos)}</b>`:"Bez dostave"}</span></div>
+      <div class="row" style="justify-content:flex-end;gap:18px;margin-top:8px"><span>Bez DDV <b class="m">${rsd(c.neto)}</b></span><span>DDV <b class="m">${rsd(c.porez)}</b></span><span style="font:700 18px var(--f-display)">Ukupno ${rsd(c.ukupno)}</span></div>
+      ${q.isporuka.nacin==="dostava"&&!num(q.isporuka.km)&&q.isporuka.cenaRucno===""?'<p class="sub" style="color:var(--warn);margin-top:6px">Kilometri nisu upisani – klikni „Izračunaj” ili ih upiši.</p>':""}${(q.stavke||[]).some(s=>num(s.kol)&&!num(s.neto))?'<p class="sub" style="color:var(--warn);margin-top:6px">Neka stavka nema cenu.</p>':""}`;
+    kanali();
+  };
+  $("#frm-pon").addEventListener("input", recalc);
+  $("#frm-pon").addEventListener("change", e => {
+    if(e.target.classList.contains("pi-p")){
+      const pr = S.products.find(x=>x.id===e.target.value), r = e.target.closest(".pon-it"); if(!pr) return;
+      const lg = val("pn-lang");
+      r.querySelector(".pi-n").value = pr.naziv;
+      r.querySelector(".pi-o").value = (lg==="sr"||lg==="hr") ? (pr.napomena||"").replace(/\.?\s*U putu\.?$/i,"").replace(/^U putu\.?$/i,"") : "";
+      r.querySelector(".pi-j").value = pr.jedinica||"kom";
+      if(num(pr.cena)) r.querySelector(".pi-c").value = r2c(num(pr.cena)/1.22);
+    }
+    recalc();
+  });
+  recalc();
+  if(!isNew && is.nacin==="dostava" && !num(is.km) && (is.mesto||k.mesto) && (is.cenaRucno===undefined||is.cenaRucno==="")) setTimeout(()=>ponKm(), 50);
+}
+function ponRead(){
+  const p0 = window.__pon || {};
+  const stavke = [...document.querySelectorAll("#pn-items .pon-it")].map(r=>({productId:r.querySelector(".pi-p").value, naziv:r.querySelector(".pi-n").value.trim(), opis:r.querySelector(".pi-o").value.trim(), kol:num(r.querySelector(".pi-k").value), jedinica:r.querySelector(".pi-j").value, neto:num(r.querySelector(".pi-c").value), popust:num(r.querySelector(".pi-d").value)})).filter(s=>s.productId||s.naziv);
+  stavke.forEach(s=>{ if(!s.naziv && s.productId) s.naziv = prodName(s.productId); });
+  const nac = val("pn-nac");
+  return {...p0, jezik:val("pn-lang"),
+    kupac:{ime:val("pn-ime"), firma:val("pn-fi"), pib:val("pn-pib"), email:val("pn-em"), tel:val("pn-tel"), adresa:val("pn-adr"), posta:val("pn-pos"), mesto:val("pn-mes"), drzava:val("pn-dr")},
+    stavke, isporuka: nac==="dostava" ? {nacin:"dostava", adresa:val("pn-iadr"), mesto:val("pn-imes"), drzava:val("pn-idr"), km:num(val("pn-km"))||"", cenaKm:num(val("pn-ck"))||ponCfg().cenaKm, cenaRucno:val("pn-cr")===""?"":num(val("pn-cr")), od:"Ljubljana"} : {nacin:"preuzimanje"},
+    napomena:val("pn-nap")};
+}
+async function ponSave(){
+  const p = ponRead(); const c = ponCalc(p);
+  const d = {jezik:p.jezik, kupac:p.kupac, stavke:p.stavke, isporuka:p.isporuka, napomena:p.napomena, neto:c.neto, ukupno:c.ukupno, ddvVrsta:c.ddv.kind, ddvPct:c.ddv.pct, greska:"", izmenjeno:nowIso()};
+  let id = p.id;
+  const ok = await save(async()=>{
+    if(id) await db.doc("ponude/"+id).update(d);
+    else { const r = await db.collection("ponude").add({...d, status:"nacrt", createdAt:nowIso(), izvor:p.izvor||"ručno", leadId:p.leadId||"", msgId:p.msgId||"", callId:p.callId||""}); id = r.id; }
+  });
+  if(!ok) return null;
+  window.__pon = {...(window.__pon||{}), ...d, id, status:(window.__pon||{}).status||"nacrt"};
+  return id;
+}
+async function ponKm(){
+  const st = $("#pn-kmst"); const mesto = val("pn-imes"); if(!mesto){ if(st) st.textContent = "Upiši mesto isporuke."; return; }
+  if(st) st.textContent = "Računam put od Ljubljane…";
+  try{
+    const r = await fetch("/api/ponude/km", {method:"POST", headers:{"X-Gardex":"1","Content-Type":"application/json"}, body:JSON.stringify({mesto, drzava:val("pn-idr"), adresa:val("pn-iadr")}), credentials:"same-origin"}).then(x=>x.json());
+    if(!$("#pn-km")) return;
+    if(r.ok){ $("#pn-km").value = r.km; if(st) st.textContent = `Ljubljana → ${r.do}: ${r.km} km u jednom smeru (po putu).`; $("#frm-pon").dispatchEvent(new Event("input")); }
+    else if(st) st.textContent = r.message || "Nije izračunato, upiši km ručno.";
+  }catch(_){ if(st) st.textContent = "Server ne odgovara, upiši km ručno."; }
+}
+function ponFrom(pre){
+  // nova ponuda sa podacima iz leada / poziva / poruke
+  const kont = String(pre.kontakt||""), em = (kont.match(/[^\s<>,;]+@[^\s<>,;]+\.[a-z]{2,}/i)||[""])[0], tel = (kont.match(/\+?\d[\d\s\/-]{6,}\d/)||[""])[0];
+  const pr = pre.proizvod ? S.products.find(x=>x.naziv===pre.proizvod || (pre.proizvod.length>4 && x.naziv.toLowerCase().includes(String(pre.proizvod).toLowerCase()))) : null;
+  ponForm({izvor:pre.izvor||"ručno", leadId:pre.leadId||"", msgId:pre.msgId||"", callId:pre.callId||"", jezik:"sl",
+    kupac:{ime:pre.ime||"", email:pre.email||em, tel:pre.tel||tel, mesto:pre.mesto||"", drzava:"SI"},
+    stavke: pr && num(pr.cena) ? [{productId:pr.id, naziv:pr.naziv, kol:1, jedinica:pr.jedinica||"kom", neto:r2c(num(pr.cena)/1.22)}] : [],
+    isporuka:{nacin:"dostava", mesto:pre.mesto||""}});
+}
+
 /* ---------- to-do i preporuke ---------- */
 let showDone = false;
 const PRIO = {visok:["Visok","bad",0], srednji:["Srednji","warn",1], nizak:["Nizak","ok",2]};
@@ -903,11 +1096,13 @@ async function msgReply(m){
   if(!m) return; const l = S.listings.find(x=>x.id===m.listingId); const p = l ? S.products.find(x=>x.id===l.productId) : null; const pl = platf(m.platforma);
   modal(`<h2>Odgovor: ${esc(m.kupac||"kupac")} · ${esc(pl.naziv)}</h2>${m.naslov?`<p class="sub">Naslov: ${esc(m.naslov)}</p>`:""}<div class="panel" style="background:var(--bg);margin-bottom:10px"><div class="sub">Poruka kupca</div><div class="msg-txt">${esc(m.poruka)}</div></div>${m.odgovor&&(m.status==="poslato"||m.status==="odgovoreno")?`<div class="panel" style="margin-bottom:10px"><div class="sub">Poslat odgovor${m.poslatoAt?" · "+esc(fdate(m.poslatoAt)+" "+ftime(m.poslatoAt)):""}</div><div class="msg-txt">${esc(m.odgovor)}</div></div>`:""}
   <label class="f">Odgovor <button type="button" class="linkbtn" data-act="copyTxt" data-src="mr-t">kopiraj</button><textarea id="mr-t" data-keep="0" style="min-height:200px">${esc(m.predlog||"")}</textarea></label><p class="sub" id="mr-st"></p>
-  ${isInbox(m)?`<div class="acts"><button type="button" class="btn" data-act="msgGen" data-id="${esc(m.id)}">${m.predlog?"Napiši ponovo":"Napiši odgovor (AI)"}</button><button type="button" class="btn" data-act="msgCopyOpen" data-id="${esc(m.id)}">Kopiraj i otvori ${m.platforma==="email"?"Gmail":"inbox"} ↗</button><button type="button" class="btn" data-act="msgDone" data-id="${esc(m.id)}">Odgovorio sam ručno</button><button type="button" class="btn p" data-act="msgApprove" data-id="${esc(m.id)}">Odobri slanje</button></div>`
+  ${isInbox(m)?`<div class="acts"><button type="button" class="btn" data-act="ponFromMsg" data-id="${esc(m.id)}">${(S.ponude||[]).some(x=>x.msgId===m.id&&(x.status==="nacrt"||x.status==="poslata"))?"Otvori ponudu":"Napravi ponudu"}</button><button type="button" class="btn" data-act="msgGen" data-id="${esc(m.id)}">${m.predlog?"Napiši ponovo":"Napiši odgovor (AI)"}</button><button type="button" class="btn" data-act="msgCopyOpen" data-id="${esc(m.id)}">Kopiraj i otvori ${m.platforma==="email"?"Gmail":"inbox"} ↗</button><button type="button" class="btn" data-act="msgDone" data-id="${esc(m.id)}">Odgovorio sam ručno</button><button type="button" class="btn p" data-act="msgApprove" data-id="${esc(m.id)}">Odobri slanje</button></div>`
   :`<div class="acts">${pl.url?`<a class="btn" href="${esc(pl.url)}" target="_blank" rel="noopener">Otvori ${esc(pl.naziv)} ↗</a>`:""}<button type="button" class="btn" data-act="msgGen" data-id="${esc(m.id)}">${m.predlog?"Napiši ponovo":"Napiši odgovor (AI)"}</button><button type="button" class="btn p" data-act="msgDone" data-id="${esc(m.id)}">Označi: odgovoreno</button></div>`}`);
   window.__msg = m;
   if(!m.predlog) msgGen(m);
 }
+// dostupnost za kupca, bez količine (količinu kupcima ne pišemo)
+const dostupno = p => (p.kategorija==="Kontejnerske kućice") ? "po narudžbini, pravimo po želji kupca" : num(p.stanje)>0 ? "na stanju" : "trenutno nije na stanju";
 async function msgGen(m){
   const st = $("#mr-st"), ta = $("#mr-t"); if(!AI.sample){ if(st) st.textContent="AI nije dostupan, napiši odgovor ručno."; return; }
   const l = S.listings.find(x=>x.id===m.listingId); const p = l ? S.products.find(x=>x.id===l.productId) : null;
@@ -915,9 +1110,9 @@ async function msgGen(m){
   try{
     const r = await AI.sample(`Napiši kratak, ljubazan odgovor kupcu ${isInbox(m)?(m.platforma==="email"?"u email odgovoru (Gardex, gardex@rene-group.com), sa pozdravom i potpisom Gardex tim":"u privatnoj poruci na "+platf(m.platforma).naziv+" (profil Gardex)"):"na oglasnom sajtu "+platf(m.platforma).naziv}. Odgovori na JEZIKU NA KOM JE KUPAC PISAO.
 Prodavac: Gardex (${(S.firma||{}).naziv||"RENE GROUP d.o.o."}), magacin ${(S.firma||{}).skladiste||"Kamnik, Slovenija"}, telefon ${(S.firma||{}).tel||""}, web gardex.eu.
-Oglas: ${l?l.naslov:""}. Proizvod: ${p?p.naziv+"; "+(p.napomena||"")+"; cena "+(num(l&&l.cena)||num(p.cena)||"po dogovoru")+" €; "+(num(p.stanje)>0?num(p.stanje)+" kom na stanju":"po narudžbini"):"nepoznat"}.
-${isInbox(m)?"Ponuda (cena 0 = cenu ne navodi, reci da šaljemo ponudu): "+S.products.map(x=>x.naziv+" "+(num(x.cena)?num(x.cena)+" €":"cena na upit")+", "+(num(x.stanje)>0?num(x.stanje)+" na stanju":"po narudžbini")).join("; ")+"\n":""}Poruka kupca: """${m.poruka}"""
-Pravila: odgovori na sva pitanja iz poruke koristeći SAMO podatke iznad. Ako pita nešto što ne znamo (cena dostave, rok, popust), reci da ćemo proveriti i pitaj mesto isporuke. Predloži sledeći korak (poziv, preuzimanje u Kamniku ili ponuda mejlom). Najviše 120 reči. Vrati samo tekst odgovora.`, {cache:false, onText:({text})=>{ if(ta && ta.isConnected) ta.value=text; }});
+Oglas: ${l?l.naslov:""}. Proizvod: ${p?p.naziv+"; "+(p.napomena||"")+"; cena "+(num(l&&l.cena)||num(p.cena)||"po dogovoru")+" €; "+dostupno(p):"nepoznat"}.
+${isInbox(m)?"Ponuda (cena 0 = cenu ne navodi, reci da šaljemo ponudu): "+S.products.map(x=>x.naziv+" "+(num(x.cena)?num(x.cena)+" €":"cena na upit")+", "+dostupno(x)).join("; ")+"\n":""}Poruka kupca: """${m.poruka}"""
+Pravila: odgovori na sva pitanja iz poruke koristeći SAMO podatke iznad. NIKAD ne piši koliko komada (m², metara) imamo na stanju – samo da li je proizvod na stanju. Kontejnerske kućice pravimo isključivo po narudžbini, po želji kupca. Ako pita nešto što ne znamo (cena dostave, rok, popust), reci da ćemo proveriti i pitaj mesto isporuke. Predloži sledeći korak (poziv, preuzimanje u Kamniku ili ponuda mejlom). Najviše 120 reči. Vrati samo tekst odgovora.`, {cache:false, onText:({text})=>{ if(ta && ta.isConnected) ta.value=text; }});
     if(ta && ta.isConnected) ta.value = r.text; if(st) st.textContent = "Proveri tekst, kopiraj ga i pošalji kupcu na sajtu.";
     db && save(()=>db.doc("msgs/"+m.id).update({predlog:r.text}));
   }catch(err){ if(st) st.textContent = "AI nije uspeo ("+((err&&err.code)||"greška")+"). Napiši odgovor ručno."; }
@@ -925,7 +1120,7 @@ Pravila: odgovori na sva pitanja iz poruke koristeći SAMO podatke iznad. Ako pi
 
 /* ---------- AI asistent ---------- */
 const AI = {sample:null, turns:[], busy:false, ctl:null, pending:{}};
-const VIEW_NAMES = {pregled:"Pregled", prodaja:"Prodaja", lager:"Lager", leadovi:"Leadovi", pozivi:"Pozivi", dokumenti:"Računi i dobavnice", reklame:"Reklame", podesavanja:"Podešavanja"};
+const VIEW_NAMES = {ponude:"Ponude", pregled:"Pregled", prodaja:"Prodaja", lager:"Lager", leadovi:"Leadovi", pozivi:"Pozivi", dokumenti:"Računi i dobavnice", reklame:"Reklame", podesavanja:"Podešavanja"};
 const AI_SUGG = {
   pregled:["Šta je danas najhitnije?","Dodaj zadatak: pozvati dobavljača za panele do petka"],
   prodaja:["Unesi porudžbinu: 2× Titan 320 za Marka, Celje, uplata na račun","Koje porudžbine nemaju račun?"],
@@ -1086,7 +1281,7 @@ async function aiExec(a){
 }
 
 /* ---------- render ---------- */
-const VIEWS = {pregled:vPregled, prodaja:vProdaja, lager:vLager, leadovi:vLeadovi, dokumenti:vDokumenti, reklame:vReklame, oglasi:vOglasi, pozivi:vPozivi, podesavanja:vPodesavanja};
+const VIEWS = {ponude:vPonude, pregled:vPregled, prodaja:vProdaja, lager:vLager, leadovi:vLeadovi, dokumenti:vDokumenti, reklame:vReklame, oglasi:vOglasi, pozivi:vPozivi, podesavanja:vPodesavanja};
 function render(force){
   if(view==="podesavanja" && !force && document.getElementById("frm-firma")) { badges(); return; }
   const main = $("#main"); const ae = document.activeElement; const keep = ae && ae.id && main.contains(ae) ? {id:ae.id, s:ae.selectionStart} : null;
@@ -1104,6 +1299,8 @@ function render(force){
 function badges(){
   const ol = openLeads().length, low = lowStock().length, op = S.orders.filter(o=>o.status==="nova").length;
   $("#b-leadovi").innerHTML = ol?`<span class="badge">${ol}</span>`:"";
+  const pn = (S.ponude||[]).filter(x=>x.status==="nacrt").length;
+  $("#b-ponude").innerHTML = pn?`<span class="badge w">${pn}</span>`:"";
   $("#b-lager").innerHTML = low?`<span class="badge w">${low}</span>`:"";
   const pc = S.calls.filter(c=>c.status==="novo"||c.status==="ponuda_treba"||((c.status==="follow_up"||c.status==="ponuda_poslata")&&c.sledeciKorak&&c.sledeciKorak<=today())).length;
   $("#b-pozivi").innerHTML = pc?`<span class="badge">${pc}</span>`:"";
@@ -1352,7 +1549,35 @@ document.addEventListener("click", async e => {
   else if(a==="catAll"){ if(b.dataset.open==="1") KATEG.concat(S.products.map(p=>p.kategorija||"Ostalo")).forEach(k=>openCats.add(k)); else openCats.clear(); render(true); }
   else if(a==="newCall") callForm();
   else if(a==="callDet") callForm(S.calls.find(c=>c.id===id));
-  else if(a==="callOffer") offerForm(S.calls.find(c=>c.id===id));
+  else if(a==="callOffer"){ const c=S.calls.find(x=>x.id===id); if(c) ponFrom({izvor:"poziv", callId:c.id, leadId:c.leadId||"", ime:c.ime, email:c.email, tel:c.telefon, mesto:c.lokacija, proizvod:c.interes}); }
+  else if(a==="ponNew") ponForm();
+  else if(a==="ponOpen") ponForm((S.ponude||[]).find(x=>x.id===id));
+  else if(a==="ponFromLead"){ const l=S.leads.find(x=>x.id===id); if(l){ const ex=(S.ponude||[]).find(x=>x.leadId===l.id&&(x.status==="nacrt"||x.status==="poslata")); if(ex) ponForm(ex); else ponFrom({izvor:"lead", leadId:l.id, ime:l.ime, kontakt:l.kontakt, proizvod:l.proizvod}); } }
+  else if(a==="ponFromMsg"){ const m=S.msgs.find(x=>x.id===id)||window.__msg; if(m){ const ex=(S.ponude||[]).find(x=>x.msgId===m.id&&(x.status==="nacrt"||x.status==="poslata")); if(ex) ponForm(ex); else ponFrom({izvor:platf(m.platforma).naziv, msgId:m.id, leadId:m.leadId||"", ime:m.kupac, kontakt:m.kontakt}); } }
+  else if(a==="ponAddRow"){ $("#pn-items").insertAdjacentHTML("beforeend", ponRow()); $("#frm-pon").dispatchEvent(new Event("input")); }
+  else if(a==="ponRmRow"){ const r=b.closest(".pon-it"); if(r) r.remove(); $("#frm-pon").dispatchEvent(new Event("input")); }
+  else if(a==="ponKm") ponKm();
+  else if(a==="ponSave"){ if(await ponSave()){ toast("Ponuda sačuvana"); closeModal(); } }
+  else if(a==="ponPdf"){ const w = window.open("about:blank", "_blank"); const pid = await ponSave(); const u = "/api/ponude/"+encodeURIComponent(pid||"")+"/pdf"; if(pid){ if(w) w.location.href = u; else window.open(u, "_blank"); } else if(w) w.close(); }
+  else if(a==="ponSend") twice(b, "pnsend", async()=>{
+    const q = ponRead(), st = $("#pn-st"), kanal = val("pn-kanal");
+    if(!ponCalc(q).rows.length){ toast("Dodaj bar jednu stavku sa količinom."); return; }
+    if(ponCalc(q).rows.some(r=>!num(r.neto))){ toast("Neka stavka nema cenu."); return; }
+    if(q.isporuka.nacin==="dostava" && !num(q.isporuka.km) && q.isporuka.cenaRucno===""){ toast("Upiši kilometre ili cenu dostave."); return; }
+    if(kanal==="email" && !q.kupac.email && !(q.msgId && (S.msgs.find(x=>x.id===q.msgId)||{}).platforma==="email")){ toast("Upiši email kupca."); return; }
+    b.disabled = true; if(st) st.innerHTML = '<span class="sub">Pravim PDF i šaljem…</span>';
+    const pid = await ponSave(); if(!pid){ b.disabled = false; return; }
+    const r = await ponApi(pid, "posalji", {kanal, to:q.kupac.email, ponovo:q.status==="poslata"});
+    if(r.ok){
+      if(r.via==="link"){ try{ await navigator.clipboard.writeText(r.link); }catch(_){} toast("Ponuda "+r.broj+" je spremna, link je kopiran."); }
+      else toast("Ponuda "+r.broj+(r.via==="email"?" poslata mejlom na "+r.to:" ide kupcu ("+platf(r.via).naziv+")"+(r.via==="whatsapp"?" odmah":" pri sledećoj proveri agenta")));
+      closeModal();
+    } else { b.disabled = false; if(st) st.innerHTML = `<span style="color:var(--bad)">${esc(r.message||"Nije poslato.")}</span>`; }
+  });
+  else if(a==="ponAccept") twice(b, "pnacc", async()=>{ const p0=window.__pon||{}; b.disabled=true; b.textContent="Pravim predračun u Minimaxu…"; const r = await ponApi(p0.id, "predracun"); if(r.ok){ toast("Predračun "+r.number+" napravljen"+(r.poslat?" i poslat na "+r.poslat:"")); closeModal(); } else { b.disabled=false; b.textContent="Kupac prihvatio → predračun"; toast("Predračun nije napravljen: "+(r.message||"greška")); } });
+  else if(a==="ponNo"){ const p0=window.__pon||{}; if(await save(()=>db.doc("ponude/"+p0.id).update({status:"odbijena", odbijenaAt:nowIso(), izmenjeno:nowIso()}), "Ponuda označena kao odbijena")) closeModal(); }
+  else if(a==="ponDel") twice(b, "pndel"+id, async()=>{ if(await save(()=>db.doc("ponude/"+id).delete(), "Nacrt obrisan")) closeModal(); });
+  else if(a==="ponCopy"){ try{ await navigator.clipboard.writeText(b.dataset.id); toast("Link kopiran"); }catch(_){ toast(b.dataset.id); } }
   else if(a==="callLead") callToLead(S.calls.find(c=>c.id===id));
   else if(a==="copyTxt"){ const el=document.getElementById(b.dataset.src); try{ await navigator.clipboard.writeText(el.value!==undefined?el.value:el.textContent); toast("Kopirano"); }catch(_){ el.select&&el.select(); toast("Označeno, kopiraj sa Ctrl+C"); } }
   else if(a==="offerSent"){ const c=S.calls.find(x=>x.id===id); const ok=await save(async()=>{ await db.doc("calls/"+id).update({status:"ponuda_poslata", ponudaAt:nowIso(), ponudaTekst:val("of-txt"), sledeciKorak:val("of-fu")||"", izmenjeno:nowIso()}); if(c&&c.leadId) await db.doc("leads/"+c.leadId).update({status:"ponuda", sledeciKorak:val("of-fu")||"", izmenjeno:nowIso()}); }, "Ponuda označena kao poslata"); if(ok) closeModal(); }
@@ -1393,6 +1618,7 @@ document.addEventListener("change", async e => {
     save(async()=>{ await db.doc("calls/"+t.dataset.cst).update({status:nv, izmenjeno:nowIso()}); if(c&&c.leadId){ const map={ponuda_poslata:"ponuda",kupio:"kupio",zatvoreno:"izgubljen",follow_up:"odgovoreno"}; if(map[nv]) await db.doc("leads/"+c.leadId).update({status:map[nv], izmenjeno:nowIso()}); } });
   }
   else if(t.id==="f-cs"){ fCall.status=t.value; render(true); }
+  else if(t.id==="f-pon"){ fPon=t.value; render(true); }
   else if(t.id==="f-ci"){ fCall.ishod=t.value; render(true); }
   else if(t.dataset.lst){
     const l = S.leads.find(x=>x.id===t.dataset.lst); const d = {status:t.value, izmenjeno:nowIso()};
@@ -1407,6 +1633,8 @@ document.addEventListener("submit", async e => {
   if(e.target.id==="frm-todo"){ e.preventDefault(); const tx=val("td-txt"); if(!tx) return; const rok=val("td-rok");
     const ok = await save(()=>db.collection("todos").add({tekst:tx, rok, gotovo:false, createdAt:nowIso(), izvor:"ja"}));
     if(ok){ const a=document.getElementById("td-txt"), b=document.getElementById("td-rok"); if(a) a.value=""; if(b) b.value=""; if(a) a.focus(); } return; }
+  if(e.target.id==="frm-pcfg"){ e.preventDefault(); const ck=num(val("pc-km")), dn=Math.round(num(val("pc-dana"))); if(!ck||!dn){ toast("Upiši cenu po km i broj dana."); return; } save(()=>db.doc("settings/ponude").set({...(S.ponCfg||{}), cenaKm:ck, vaziDana:dn, izmenjeno:nowIso()}), "Podešavanja ponuda sačuvana"); return; }
+  if(e.target.id==="frm-pon"){ e.preventDefault(); return; }
   if(e.target.id!=="frm-firma") return; e.preventDefault();
   const d = {naziv:val("fi-naziv"), adresa:val("fi-adresa"), pib:val("fi-pib"), mb:val("fi-mb"), racun:val("fi-racun"), tel:val("fi-tel"), email:val("fi-email"), sajt:val("fi-sajt"), skladiste:val("fi-skl"), pdv:val("fi-pdv")==="da", stopa:num(val("fi-stopa")), izmenjeno:nowIso()};
   save(()=>db.doc("settings/firma").set(d), "Podaci firme sačuvani");
@@ -1435,6 +1663,8 @@ route();
   sub("mxr", db.collection("mxracuni").orderBy("datum","desc").limit(500));
   sub("posts", db.collection("posts").orderBy("datum","desc").limit(60));
   sub("camps", db.collection("kampanje"));
+  sub("ponude", db.collection("ponude").orderBy("createdAt","desc").limit(300));
+  db.doc("settings/ponude").onSnapshot(s => { S.ponCfg = s.exists ? s.data() : {}; if(view==="ponude") render(true); }, onErr);
   db.doc("settings/marketing").onSnapshot(s => { S.mk = s.exists ? s.data() : {}; if(view==="reklame") render(true); }, onErr);
   db.doc("settings/oglasi").onSnapshot(s => { S.oglasCfg = s.exists ? s.data() : {}; if(view==="oglasi") render(true); }, onErr);
   sub("recs", db.collection("recs"));

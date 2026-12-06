@@ -95,7 +95,7 @@ function toast(t, bad){ const d=document.createElement("div"); d.className="toas
 function el(tag, attrs, text){ const e=document.createElement(tag); for(const [k,v] of Object.entries(attrs||{})){ if(v!==false && v!==undefined) e.setAttribute(k, v===true?"":v); } if(text!==undefined) e.textContent=text; return e; }
 const COLS = window.GX_COLS || [
   ["*","Sve ostalo"],["products","Lager (proizvodi)"],["moves","Lager (kretanja)"],["orders","Prodaja (porudžbine)"],
-  ["leads","Leadovi"],["msgs","Inbox poruke"],["calls","Pozivi"],["docs","Računi i dobavnice (Gardex)"],["mxracuni","Svi računi firme (Minimax)"],
+  ["leads","Leadovi"],["ponude","Ponude"],["msgs","Inbox poruke"],["calls","Pozivi"],["docs","Računi i dobavnice (Gardex)"],["mxracuni","Svi računi firme (Minimax)"],
   ["posts","Objave (FB/IG)"],["kampanje","Kampanje"],["ads","Reklame – podaci"],["listings","Oglasi"],["todos","To-do"],["recs","Preporuke"],
   ["reports","Izveštaji"],["settings","Podešavanja"]
 ];

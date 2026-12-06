@@ -14,6 +14,7 @@ const { createWoo } = require("./woo");
 const { createMinimax } = require("./minimax");
 const { createGmail } = require("./gmail");
 const { createWhatsApp } = require("./whatsapp");
+const { createPonude } = require("./ponuda");
 const APPCFG = require("./app-config");
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
@@ -314,6 +315,27 @@ async function route(req, res) {
     if (!mxd.configured) return fail(res, 503, "not_configured", "Minimax API nije podešen na serveru.");
     return send(res, 200, (await woo.autoDocs(decodeURIComponent(p.slice("/api/woo/docs/".length)), user.email)) || { ok: false, error: "Za ovu porudžbinu se dokument ne pravi automatski." });
   }
+  // ponude (Gardex): km od Ljubljane, pregled PDF-a, slanje kupcu (posle klika „Odobri i pošalji”), predračun kad prihvati
+  if (!pg && p === "/api/ponude/km" && m === "POST") {
+    let b; try { b = await readBody(req, 10000); } catch (e) { return storeErr(res, e); }
+    try { return send(res, 200, { ok: true, ...(await ponude.km(b.mesto, b.drzava, b.adresa)) }); } catch (e) { return send(res, 200, { ok: false, message: e.message }); }
+  }
+  if (!pg && (mm = p.match(/^\/api\/ponude\/([A-Za-z0-9_-]{1,80})\/(pdf|posalji|predracun)$/))) {
+    const [, pid, act] = mm;
+    if (act === "pdf" && m === "GET") {
+      if (!Auth.canDoc(user, "ponude", pid, "r")) return fail(res, 403, "permission_denied", "Nemaš pristup");
+      try { const buf = ponude.preview(pid); res.writeHead(200, { ...SEC_HEADERS, "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="Ponuda-${pid}.pdf"`, "Content-Length": buf.length, "Cache-Control": "no-store" }); return res.end(buf); }
+      catch (e) { return fail(res, e.status || 400, "invalid_argument", e.message); }
+    }
+    if (m !== "POST") return fail(res, 405, "invalid_argument", "Samo POST");
+    if (!Auth.canDoc(user, "ponude", pid, "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+    let b; try { b = await readBody(req, 10000); } catch (e) { return storeErr(res, e); }
+    try { return send(res, 200, act === "posalji" ? await ponude.send(pid, b || {}, user.email) : await ponude.predracun(pid, user.email)); }
+    catch (e) {
+      try { store.write([{ op: "merge", path: "ponude/" + pid, data: { greska: e.message, izmenjeno: new Date().toISOString() } }], user.email); } catch (_) {}
+      return send(res, 200, { ok: false, message: e.message });
+    }
+  }
   if (p === "/api/minimax/test" && m === "GET") {
     if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
     if (!mxd.configured) return send(res, 200, { ok: false, error: "MX_* nisu upisani u .env" });
@@ -406,6 +428,7 @@ const mxd = createMinimax(); // Minimax API (RENE GROUP) – MX_* u .env
 const gmail = createGmail({ dataDir: DATA_DIR, publicUrl: (process.env.PUBLIC_URL || (process.env.DASHBOARD_DOMAIN ? "https://" + process.env.DASHBOARD_DOMAIN : "")).replace(/\/$/, "") });
 const woo = createWoo(store, mxd, gmail);
 const wa = createWhatsApp({ store, dataDir: DATA_DIR });
+const ponude = createPonude({ store, gmail, mx: mxd, publicUrl: (process.env.PUBLIC_URL || (process.env.DASHBOARD_DOMAIN ? "https://" + process.env.DASHBOARD_DOMAIN : "")).replace(/\/$/, "") });
 setInterval(() => wa.flush().catch(e => console.error("WA:", e.message)), 15 * 1000);
 if (woo.configured()) {
   const wooRun = () => woo.sync().then(r => { if (r.nove?.length || r.nazadNaSajt?.length) console.log("Woo:", JSON.stringify(r)); else if (!r.ok) console.error("Woo:", r.error); }).catch(e => console.error("Woo:", e.message));
