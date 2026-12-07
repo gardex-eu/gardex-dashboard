@@ -99,6 +99,7 @@ function createOcene({ store, gmail }) {
     try { out.sajt = await syncSite(); } catch (e) { out.sajt = { ok: false, error: e.message }; }
     if (googleOk()) { try { out.google = await syncGoogle(); } catch (e) { out.google = { ok: false, error: e.message }; } }
     else out.google = { ok: false, error: "Google nije povezan" };
+    try { store.write([{ op: "merge", path: "settings/ocene", data: { sinhronizovano: new Date().toISOString(), sajtGreska: out.sajt.ok ? "" : out.sajt.error, googleGreska: out.google.ok ? "" : out.google.error } }], "sistem"); } catch (_) {}
     return out;
   }
 
