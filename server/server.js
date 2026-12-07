@@ -15,6 +15,7 @@ const { createMinimax } = require("./minimax");
 const { createGmail } = require("./gmail");
 const { createWhatsApp } = require("./whatsapp");
 const { createPonude } = require("./ponuda");
+const { createOcene } = require("./ocene");
 const APPCFG = require("./app-config");
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
@@ -336,6 +337,15 @@ async function route(req, res) {
       return send(res, 200, { ok: false, message: e.message });
     }
   }
+  // ocene (Gardex): odobri / odbij / spam ocenu sa sajta, osveži sajt + Google
+  if (!pg && p === "/api/ocene/sync" && m === "POST") {
+    if (!Auth.canDoc(user, "ocene", "x", "r")) return fail(res, 403, "permission_denied", "Nemaš pristup");
+    try { return send(res, 200, { ok: true, ...(await ocene.sync()) }); } catch (e) { return send(res, 200, { ok: false, message: e.message }); }
+  }
+  if (!pg && (mm = p.match(/^\/api\/ocene\/([A-Za-z0-9_-]{1,80})\/(odobri|odbij|spam|vrati|procitano)$/)) && m === "POST") {
+    if (!Auth.canDoc(user, "ocene", mm[1], "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+    try { return send(res, 200, await ocene.act(mm[1], mm[2], user.email)); } catch (e) { return send(res, 200, { ok: false, message: e.message }); }
+  }
   if (p === "/api/minimax/test" && m === "GET") {
     if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
     if (!mxd.configured) return send(res, 200, { ok: false, error: "MX_* nisu upisani u .env" });
@@ -429,6 +439,11 @@ const gmail = createGmail({ dataDir: DATA_DIR, publicUrl: (process.env.PUBLIC_UR
 const woo = createWoo(store, mxd, gmail);
 const wa = createWhatsApp({ store, dataDir: DATA_DIR });
 const ponude = createPonude({ store, gmail, mx: mxd, publicUrl: (process.env.PUBLIC_URL || (process.env.DASHBOARD_DOMAIN ? "https://" + process.env.DASHBOARD_DOMAIN : "")).replace(/\/$/, "") });
+const ocene = createOcene({ store, gmail });
+if (APPCFG.name !== "planetglobal") {
+  const ocRun = () => ocene.sync().then(r => { if (r.sajt?.nove || r.google?.nove) console.log("Ocene:", JSON.stringify(r)); else if (r.sajt && !r.sajt.ok) console.error("Ocene:", r.sajt.error); }).catch(e => console.error("Ocene:", e.message));
+  setTimeout(ocRun, 40 * 1000); setInterval(ocRun, 10 * 60 * 1000);
+}
 setInterval(() => wa.flush().catch(e => console.error("WA:", e.message)), 15 * 1000);
 if (woo.configured()) {
   const wooRun = () => woo.sync().then(r => { if (r.nove?.length || r.nazadNaSajt?.length) console.log("Woo:", JSON.stringify(r)); else if (!r.ok) console.error("Woo:", r.error); }).catch(e => console.error("Woo:", e.message));

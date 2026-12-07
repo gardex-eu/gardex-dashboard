@@ -209,6 +209,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:
       <a href="#lager" data-v="lager">Lager <span id="b-lager"></span></a>
       <a href="#leadovi" data-v="leadovi">Leadovi <span id="b-leadovi"></span></a>
       <a href="#ponude" data-v="ponude">Ponude <span id="b-ponude"></span></a>
+      <a href="#ocene" data-v="ocene">Ocene <span id="b-ocene"></span></a>
       <a href="#dokumenti" data-v="dokumenti">Računi i dobavnice</a>
       <a href="#pozivi" data-v="pozivi">Pozivi <span id="b-pozivi"></span></a>
       <a href="#oglasi" data-v="oglasi">Oglasi <span id="b-oglasi"></span></a>
@@ -259,7 +260,7 @@ const KATEG = ["Metalne sklopive garaže","Kontejnerske kućice","SPC zidni pane
 const PLACANJE = ["Uplata na račun (TRR)","Kartica","Gotovina","Pouzeće","Avans + ostatak"];
 
 /* ---------- stanje ---------- */
-const S = {ponude:[],ponCfg:{},products:[],orders:[],leads:[],docs:[],ads:[],moves:[],reports:[],calls:[],todos:[],recs:[],listings:[],msgs:[],inbox:{},mxr:[],posts:[],camps:[],mk:{},firma:{},sync:{},oglasCfg:{}};
+const S = {ponude:[],ponCfg:{},ocene:[],ocCfg:{},products:[],orders:[],leads:[],docs:[],ads:[],moves:[],reports:[],calls:[],todos:[],recs:[],listings:[],msgs:[],inbox:{},mxr:[],posts:[],camps:[],mk:{},firma:{},sync:{},oglasCfg:{}};
 const loaded = {};
 let db = null, downloads = null, canWrite = true, view = "pregled";
 
@@ -370,6 +371,8 @@ function alerts(){
   openLeads().sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt))).slice(0,5).forEach(l => { const m = mins(l.createdAt); out.push([m>120?"bad":"warn", `Lead <b>${esc(l.ime)}</b> (${esc(l.izvor)}) čeka odgovor ${dur(m)}`, "leadovi"]); });
   const t = today();
   (S.ponude||[]).filter(x=>x.status==="nacrt").slice(0,4).forEach(x => out.push([mins(x.createdAt)>240?"bad":"warn", `Ponuda za <b>${esc(ponKupac(x))}</b> (${esc(ponStavkeTxt(x)||"bez stavki")}) čeka tvoje odobrenje`, "ponude"]));
+  (S.ocene||[]).filter(o=>o.izvor==="sajt"&&o.status==="hold").slice(0,3).forEach(o => out.push([num(o.ocena)<=2?"bad":"warn", `Nova ocena <b>${num(o.ocena)}/5</b> od ${esc(o.ime||"kupca")}${o.proizvod?" ("+esc(o.proizvod)+")":""} čeka odobrenje`, "ocene"]));
+  (S.ocene||[]).filter(o=>o.izvor==="google"&&o.novo).slice(0,3).forEach(o => out.push([num(o.ocena)<=2?"bad":"ok", `Nova Google ocena <b>${num(o.ocena)}/5</b> od ${esc(o.ime||"kupca")}`, "ocene"]));
   (S.ponude||[]).filter(x=>x.status==="greska"||(x.greska&&x.status==="nacrt")).slice(0,2).forEach(x => out.push(["bad", `Ponuda za <b>${esc(ponKupac(x))}</b> nije poslata: ${esc(x.greska||"")}`, "ponude"]));
   S.msgs.filter(m => m.status==="novo" && !isInbox(m)).slice(0,4).forEach(m => { const pl=platf(m.platforma); out.push([mins(m.at)>240?"bad":"warn", `Kupac <b>${esc(m.kupac||"nepoznat")}</b> na ${esc(pl.naziv)} čeka odgovor ${dur(mins(m.at))}`, "oglasi"]); });
   S.msgs.filter(m => isInbox(m) && m.status==="greska").slice(0,3).forEach(m => out.push(["bad", `Odgovor za <b>${esc(m.kupac||"kupca")}</b> (${esc(platf(m.platforma).naziv)}) nije poslat: ${esc(m.greska||"greška")}`, "leadovi"]));
@@ -775,6 +778,42 @@ Gardex · ${f.naziv||"RENE GROUP d.o.o."}${f.tel?"\n"+f.tel:""}${f.email?"\n"+f.
 
 
 
+/* ---------- ocene ---------- */
+// Ocene sa sajta (čekaju odobrenje) i sa Google Maps. Server ih povlači na 10 minuta (server/ocene.js).
+const STATUS_OC = {hold:["Čeka odobrenje","warn"], approved:["Objavljena na sajtu","ok"], spam:["Spam",""], trash:["Odbijena",""], google:["Google Maps","acc"]};
+const ocStars = n => `<span style="color:#e0a800;letter-spacing:1px">${"★".repeat(Math.max(0,Math.min(5,n)))}</span><span style="color:var(--line,#ccc);letter-spacing:1px">${"★".repeat(5-Math.max(0,Math.min(5,n)))}</span>`;
+async function ocApi(path, body){
+  const r = await fetch("/api/ocene/"+path, {method:"POST", headers:{"X-Gardex":"1","Content-Type":"application/json"}, body:JSON.stringify(body||{}), credentials:"same-origin"});
+  let j = {}; try{ j = await r.json(); }catch(_){}
+  if(!r.ok && !j.message) j.message = "HTTP "+r.status;
+  return j;
+}
+let fOc = "sve";
+function vOcene(){
+  const all = S.ocene||[], site = all.filter(o=>o.izvor==="sajt"), g = all.filter(o=>o.izvor==="google");
+  const pub = site.filter(o=>o.status==="approved"), hold = site.filter(o=>o.status==="hold");
+  const avg = a => a.length ? a.reduce((s,o)=>s+num(o.ocena),0)/a.length : 0;
+  const c = S.ocCfg||{};
+  let list = all.filter(o=>o.status!=="trash"&&o.status!=="spam");
+  if(fOc==="cekaju") list = hold; else if(fOc==="sajt") list = site; else if(fOc==="google") list = g; else if(fOc==="odbijene") list = site.filter(o=>o.status==="trash"||o.status==="spam");
+  list = [...list].sort((a,b)=>((a.status==="hold"?0:1)-(b.status==="hold"?0:1)) || String(b.datum).localeCompare(String(a.datum)));
+  let h = `<div class="head"><div><h1>Ocene</h1><p>Ocene kupaca sa sajta gardex.eu i sa Google Maps. Ocena sa sajta se pojavi na stranici proizvoda tek kad klikneš „Odobri”. Za svaku novu ocenu stiže i mejl.</p></div><button class="btn" data-act="ocSync">Osveži sada</button></div>`;
+  h += `<section class="tiles">${tile("Čeka odobrenje", String(hold.length), hold.length?"klikni Odobri ili Odbij":"nema", hold.length?"warn":"ok")}${tile("Sajt", pub.length?avg(pub).toFixed(1).replace(".",",")+" ★":"—", pub.length+" objavljenih")}${tile("Google Maps", c.googleBroj?num(c.googleOcena).toFixed(1).replace(".",",")+" ★":"—", c.googleBroj?c.googleBroj+" ocena":"nije povezan")}${tile("Nove", String(all.filter(o=>o.novo).length), "od poslednjeg pregleda")}</section>`;
+  h += `<div class="panel"><div class="row" style="margin-bottom:10px">${sel([["sve","Sve"],["cekaju","Čekaju odobrenje"],["sajt","Sajt"],["google","Google Maps"],["odbijene","Odbijene i spam"]], fOc, 'class="inl" id="f-oc"')}</div>`;
+  h += list.length ? `<div style="display:grid;gap:10px">${list.map(o=>`<article style="border:1px solid var(--line,#e3e6e1);border-radius:10px;padding:12px 14px;${o.novo?"background:var(--bg)":""}">
+    <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <div>${ocStars(num(o.ocena))} <b style="margin-left:6px">${esc(o.ime||"Kupac")}</b>${o.verifikovan?' <span class="pill ok">kupio</span>':""}${o.novo?' <span class="pill warn">novo</span>':""}
+        <div class="sub">${o.izvor==="google"?"Google Maps":"Sajt"+(o.proizvod?" · "+esc(o.proizvod):"")} · ${esc(fdate(o.datum))}${o.email?" · "+esc(o.email):""}</div></div>
+      <div>${pill(STATUS_OC,o.status)}</div>
+    </div>
+    <p style="margin:8px 0 0;white-space:pre-line;line-height:1.5">${esc(o.tekst||"(bez teksta)")}</p>
+    <div class="acts" style="margin-top:10px">${o.izvor==="sajt"?(o.status==="hold"?`<button class="btn s p" data-act="ocAct" data-op="odobri" data-id="${esc(o.id)}">Odobri</button><button class="btn s" data-act="ocAct" data-op="odbij" data-id="${esc(o.id)}">Odbij</button><button class="btn s" data-act="ocAct" data-op="spam" data-id="${esc(o.id)}">Spam</button>`:o.status==="approved"?`<button class="btn s" data-act="ocAct" data-op="vrati" data-id="${esc(o.id)}">Skloni sa sajta</button>`:`<button class="btn s" data-act="ocAct" data-op="vrati" data-id="${esc(o.id)}">Vrati na čekanje</button>`):""}${o.link?`<a class="btn s" href="${esc(o.link)}" target="_blank" rel="noopener">${o.izvor==="google"?"Otvori na Google ↗":"Stranica proizvoda ↗"}</a>`:""}${o.novo&&o.status!=="hold"?`<button class="btn s" data-act="ocAct" data-op="procitano" data-id="${esc(o.id)}">Pročitano</button>`:""}</div>
+  </article>`).join("")}</div>` : `<div class="empty">${all.length?"Nema ocena za ovaj filter.":"Još nema ocena. Čim kupac ostavi ocenu na sajtu ili na Google Maps, pojaviće se ovde."}</div>`;
+  h += `</div>`;
+  if(!c.googleBroj) h += `<div class="panel" style="margin-top:16px"><h3 style="margin-top:0">Google Maps</h3><p class="sub" style="line-height:1.6">Google ocene se još ne povlače. Potrebni su Google Business profil firme i Places API ključ, koje Claude upisuje na server. Kad su upisani, ovde se vide prosečna ocena, broj ocena i najnovije recenzije.</p></div>`;
+  return h;
+}
+
 /* ---------- ponude ---------- */
 // Agent pravi nacrt kad kupac traži ponudu; ovde se proverava, menja i odobrava. Server pravi PDF i šalje.
 const STATUS_PON = {nacrt:["Čeka odobrenje","warn"], poslata:["Poslata · čeka kupca","acc"], prihvacena:["Prihvaćena · predračun","ok"], odbijena:["Odbijena",""], istekla:["Istekla",""]};
@@ -1120,7 +1159,7 @@ Pravila: odgovori na sva pitanja iz poruke koristeći SAMO podatke iznad. NIKAD 
 
 /* ---------- AI asistent ---------- */
 const AI = {sample:null, turns:[], busy:false, ctl:null, pending:{}};
-const VIEW_NAMES = {ponude:"Ponude", pregled:"Pregled", prodaja:"Prodaja", lager:"Lager", leadovi:"Leadovi", pozivi:"Pozivi", dokumenti:"Računi i dobavnice", reklame:"Reklame", podesavanja:"Podešavanja"};
+const VIEW_NAMES = {ponude:"Ponude", ocene:"Ocene", pregled:"Pregled", prodaja:"Prodaja", lager:"Lager", leadovi:"Leadovi", pozivi:"Pozivi", dokumenti:"Računi i dobavnice", reklame:"Reklame", podesavanja:"Podešavanja"};
 const AI_SUGG = {
   pregled:["Šta je danas najhitnije?","Dodaj zadatak: pozvati dobavljača za panele do petka"],
   prodaja:["Unesi porudžbinu: 2× Titan 320 za Marka, Celje, uplata na račun","Koje porudžbine nemaju račun?"],
@@ -1281,7 +1320,7 @@ async function aiExec(a){
 }
 
 /* ---------- render ---------- */
-const VIEWS = {ponude:vPonude, pregled:vPregled, prodaja:vProdaja, lager:vLager, leadovi:vLeadovi, dokumenti:vDokumenti, reklame:vReklame, oglasi:vOglasi, pozivi:vPozivi, podesavanja:vPodesavanja};
+const VIEWS = {ponude:vPonude, ocene:vOcene, pregled:vPregled, prodaja:vProdaja, lager:vLager, leadovi:vLeadovi, dokumenti:vDokumenti, reklame:vReklame, oglasi:vOglasi, pozivi:vPozivi, podesavanja:vPodesavanja};
 function render(force){
   if(view==="podesavanja" && !force && document.getElementById("frm-firma")) { badges(); return; }
   const main = $("#main"); const ae = document.activeElement; const keep = ae && ae.id && main.contains(ae) ? {id:ae.id, s:ae.selectionStart} : null;
@@ -1301,6 +1340,8 @@ function badges(){
   $("#b-leadovi").innerHTML = ol?`<span class="badge">${ol}</span>`:"";
   const pn = (S.ponude||[]).filter(x=>x.status==="nacrt").length;
   $("#b-ponude").innerHTML = pn?`<span class="badge w">${pn}</span>`:"";
+  const oc = (S.ocene||[]).filter(o=>(o.izvor==="sajt"&&o.status==="hold")||o.novo).length;
+  $("#b-ocene").innerHTML = oc?`<span class="badge w">${oc}</span>`:"";
   $("#b-lager").innerHTML = low?`<span class="badge w">${low}</span>`:"";
   const pc = S.calls.filter(c=>c.status==="novo"||c.status==="ponuda_treba"||((c.status==="follow_up"||c.status==="ponuda_poslata")&&c.sledeciKorak&&c.sledeciKorak<=today())).length;
   $("#b-pozivi").innerHTML = pc?`<span class="badge">${pc}</span>`:"";
@@ -1551,6 +1592,8 @@ document.addEventListener("click", async e => {
   else if(a==="callDet") callForm(S.calls.find(c=>c.id===id));
   else if(a==="callOffer"){ const c=S.calls.find(x=>x.id===id); if(c) ponFrom({izvor:"poziv", callId:c.id, leadId:c.leadId||"", ime:c.ime, email:c.email, tel:c.telefon, mesto:c.lokacija, proizvod:c.interes}); }
   else if(a==="ponNew") ponForm();
+  else if(a==="ocAct"){ const op=b.dataset.op; b.disabled=true; const j=await ocApi(encodeURIComponent(id)+"/"+op); b.disabled=false; toast(j.ok?({odobri:"Ocena je objavljena na sajtu",odbij:"Ocena je odbijena",spam:"Označeno kao spam",vrati:"Ocena je skinuta sa sajta",procitano:"Označeno kao pročitano"}[op]||"Urađeno"):"Nije uspelo: "+(j.message||j.error||"")); }
+  else if(a==="ocSync"){ b.disabled=true; const j=await ocApi("sync"); b.disabled=false; const n=(j.sajt&&j.sajt.nove||0)+(j.google&&j.google.nove||0); toast(j.sajt&&j.sajt.ok===false?"Sajt: "+j.sajt.error:(n?"Novih ocena: "+n:"Nema novih ocena")); }
   else if(a==="ponOpen") ponForm((S.ponude||[]).find(x=>x.id===id));
   else if(a==="ponFromLead"){ const l=S.leads.find(x=>x.id===id); if(l){ const ex=(S.ponude||[]).find(x=>x.leadId===l.id&&(x.status==="nacrt"||x.status==="poslata")); if(ex) ponForm(ex); else ponFrom({izvor:"lead", leadId:l.id, ime:l.ime, kontakt:l.kontakt, proizvod:l.proizvod}); } }
   else if(a==="ponFromMsg"){ const m=S.msgs.find(x=>x.id===id)||window.__msg; if(m){ const ex=(S.ponude||[]).find(x=>x.msgId===m.id&&(x.status==="nacrt"||x.status==="poslata")); if(ex) ponForm(ex); else ponFrom({izvor:platf(m.platforma).naziv, msgId:m.id, leadId:m.leadId||"", ime:m.kupac, kontakt:m.kontakt}); } }
@@ -1619,6 +1662,7 @@ document.addEventListener("change", async e => {
   }
   else if(t.id==="f-cs"){ fCall.status=t.value; render(true); }
   else if(t.id==="f-pon"){ fPon=t.value; render(true); }
+  else if(t.id==="f-oc"){ fOc=t.value; render(true); }
   else if(t.id==="f-ci"){ fCall.ishod=t.value; render(true); }
   else if(t.dataset.lst){
     const l = S.leads.find(x=>x.id===t.dataset.lst); const d = {status:t.value, izmenjeno:nowIso()};
@@ -1664,6 +1708,8 @@ route();
   sub("posts", db.collection("posts").orderBy("datum","desc").limit(60));
   sub("camps", db.collection("kampanje"));
   sub("ponude", db.collection("ponude").orderBy("createdAt","desc").limit(300));
+  sub("ocene", db.collection("ocene").orderBy("datum","desc").limit(300));
+  db.doc("settings/ocene").onSnapshot(s => { S.ocCfg = s.exists ? s.data() : {}; if(view==="ocene") render(true); }, onErr);
   db.doc("settings/ponude").onSnapshot(s => { S.ponCfg = s.exists ? s.data() : {}; if(view==="ponude") render(true); }, onErr);
   db.doc("settings/marketing").onSnapshot(s => { S.mk = s.exists ? s.data() : {}; if(view==="reklame") render(true); }, onErr);
   db.doc("settings/oglasi").onSnapshot(s => { S.oglasCfg = s.exists ? s.data() : {}; if(view==="oglasi") render(true); }, onErr);
