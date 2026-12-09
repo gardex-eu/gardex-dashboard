@@ -25,7 +25,7 @@ function logStatus(j, today) {
   return { due, st };
 }
 
-function compute({ trips, jobs, vehicles, fuel, costs, shared, expenses = [], month, today }) {
+function compute({ trips, jobs, vehicles, fuel, costs, shared, expenses = [], payroll = [], month, today }) {
   const veh = [...vehicles].sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "sl", { numeric: true }));
   const vName = id => veh.find(v => v.id === id);
   // Flota
@@ -50,7 +50,10 @@ function compute({ trips, jobs, vehicles, fuel, costs, shared, expenses = [], mo
     const c = costs[month + "_" + v.id] || {};
     const tr = T.filter(t => t.vehicleId === v.id);
     const gor = fuel.filter(f => f.vehicleId === v.id && String(f.month || f.date || "").slice(0, 7) === month && (!f.currency || f.currency === "EUR")).reduce((a, f) => a + N(f.total), 0);
-    const vals = Object.fromEntries(COSTS.map(([k]) => [k, c[k] !== undefined && c[k] !== "" ? N(c[k]) : (k === "amortizacija" ? N(v.amort) : 0)]));
+    // plata iz obračuna vozača (kartica vozača u Troškovniku), kad u Zaradi nije upisana ručno; samo isplaćeni obračuni
+    const pr = (payroll || []).find(p => p.month === month && p.paidAt && String(p.driver || "").trim() === String(v.driver || "").trim() && v.driver);
+    const plAuto = pr ? N(pr.period) + (pr.items || []).filter(x => x.type === "plus").reduce((a, x) => a + N(x.amount), 0) : 0;
+    const vals = Object.fromEntries(COSTS.map(([k]) => [k, c[k] !== undefined && c[k] !== "" ? N(c[k]) : (k === "amortizacija" ? N(v.amort) : k === "plata" ? plAuto : 0)]));
     const tk = EX.filter(e => e.vehicleId === v.id).reduce((a, e) => a + N(e.amount), 0);
     const cost = Object.values(vals).reduce((a, x) => a + x, 0) + gor + tk + share;
     const prihod = tr.reduce((a, t) => a + N(t.price), 0);
