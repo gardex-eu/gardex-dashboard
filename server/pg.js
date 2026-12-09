@@ -371,7 +371,7 @@ function create({ store, auth, Auth, readBody, send, fail }) {
     try {
       const costs = Object.fromEntries(docsOf("costs").map(c => [c.id, c]));
       const sh = store.get("shared", month);
-      const bufs = tables.workbooks({ trips: docsOf("trips"), jobs: docsOf("jobs"), vehicles: docsOf("vehicles"), fuel: docsOf("fuel"), costs, shared: sh ? sh.data : null, today: ljDate() }, month);
+      const bufs = tables.workbooks({ trips: docsOf("trips"), jobs: docsOf("jobs"), vehicles: docsOf("vehicles"), fuel: docsOf("fuel"), expenses: docsOf("expenses"), costs, shared: sh ? sh.data : null, today: ljDate() }, month);
       const folder = await ensurePath(["PLANET GLOBAL", "Izveštaji", month]);
       const prev = (store.get("reports", month) || { data: {} }).data;
       const NAMES = { flota: "Flota", logistika: "Logistika", zarada: "Zarada po kombiju" };

@@ -228,6 +228,7 @@ body.drv nav,body.drv #sync{display:none}
     <a href="#odrzavanje" data-v="odrzavanje">Održavanje<span id="todoN"></span></a>
     <a href="#logistika" data-v="logistika">Logistika</a>
     <a href="#kontakti" data-v="kontakti">Kontakti i mailing</a>
+    <a href="#troskovi" data-v="troskovi">Troškovnik</a>
     <a href="#zarada" data-v="zarada">Zarada po kombiju</a>
     <a href="#opomene" data-v="opomene">Opomene</a>
   </nav>
@@ -270,7 +271,7 @@ const due = o => addDays(o.invoiceDate || o.to?.date || o.from?.date || o.orderD
 const payPill = (o, paid) => paid ? '<span class="pill ok">plaćeno</span>' : (due(o) && due(o) < today() ? `<span class="pill late">kasni · ${esc(fd(due(o)))}</span>` : `<span class="pill">do ${esc(fd(due(o)) || '—')}</span>`);
 
 /* ---------- state + storage ---------- */
-const S = {vehicles: [], trips: [], jobs: [], contacts: [], groups: [], fuel: [], roles: [], join: [], drv: [], costs: [], shared: [], reports: [], invdocs: [], meta: {nextSell: 247}};
+const S = {vehicles: [], trips: [], jobs: [], contacts: [], groups: [], fuel: [], roles: [], join: [], drv: [], costs: [], shared: [], reports: [], invdocs: [], expenses: [], meta: {nextSell: 247}};
 let user = null, myId = null, driverMode = false, isAdmin = true;
 let db = null, sample = null, dl = null, imgCaps = null, mcp = null, fileArgs = false, gmList = null, gmBusy = false, pendingFile = null;
 let month = today().slice(0, 7);
@@ -614,35 +615,119 @@ function invdocsCard() {
   <p class="note" style="margin-top:0">Server na svakih 20 minuta čita invoiceplanetglobal@gmail.com, sve priloge svakog mejla čuva na Drive (PLANET GLOBAL / Dokumenti prevoznika / mesec / mejl) i povezuje ih sa poslom po broju PG-… u mejlu. U tabeli se tada upiše „Dokumenti primljeni“, a vi kliknete „Dokumenti OK“.</p>
   ${un.length ? `<h3 style="font-size:15px;margin:10px 0 6px">Nepovezani dokumenti (${un.length})</h3><ul class="todo">${un.map(d => `<li><div><b>${esc(d.from || '')}</b> · ${esc(d.subject || '')}<small>${esc(fd(d.at))} · ${(d.files || []).length} fajl(a) · <a href="${esc(d.folderUrl || '#')}" target="_blank" rel="noopener">otvori folder</a></small></div><span style="display:flex;gap:8px"><select data-ivj="${esc(d.id)}">${opts}</select><button class="pri" data-ivok="${esc(d.id)}">Poveži</button></span></li>`).join('')}</ul>` : '<p class="note" style="margin:0">Nema nepovezanih dokumenata.</p>'}</div></details>`;
 }
+/* ---------- Troškovnik: gotovina data vozačima i troškovi na putu / firme ---------- */
+const EXP_CAT = ['Guma', 'Servis / popravka', 'Delovi', 'Putarina / vinjeta', 'Parking', 'Pranje', 'Kazna', 'Dnevnica / hrana', 'Smeštaj', 'Gorivo (van kartice)', 'Telefon', 'Kancelarija / firma', 'Ostalo'];
+const EXP_PAY = {cash: 'Iz gotovine vozača', card: 'Kartica firme', bank: 'Račun firme (virman)', own: 'Vozač lično (vratiti mu)'};
+const expOf = m => S.expenses.filter(e => e.month === m);
+const drvNames = () => [...new Set([...S.vehicles.map(v => v.driver), ...S.roles.filter(r => r.role === 'driver').map(r => r.name)].map(x => String(x || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'sl'));
+const expCur = (n, c) => (c || 'EUR') === 'EUR' ? eur2(n) : num(N(n)) + ' ' + c;
+// stanje gotovine po vozaču (sve do kraja izabranog meseca): dato − potrošeno iz te gotovine − vraćeno; lični troškovi = firma duguje vozaču
+function cashBal(upTo) {
+  const B = {};
+  for (const e of S.expenses) {
+    if (!e.driver || (e.currency || 'EUR') !== 'EUR' || (upTo && e.month > upTo)) continue;
+    const b = B[e.driver] ??= {given: 0, spent: 0, back: 0, own: 0, ownPaid: 0};
+    if (e.kind === 'cash') b.given += N(e.amount);
+    else if (e.kind === 'return') b.back += N(e.amount);
+    else if (e.kind === 'cost' && e.pay === 'cash') b.spent += N(e.amount);
+    else if (e.kind === 'cost' && e.pay === 'own') e.settled ? b.ownPaid += N(e.amount) : b.own += N(e.amount);
+  }
+  return Object.entries(B).map(([d, b]) => ({d, ...b, left: b.given - b.spent - b.back})).sort((a, b) => a.d.localeCompare(b.d, 'sl'));
+}
+function viewTroskovi() {
+  const L = expOf(month).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  const eurL = L.filter(e => (e.currency || 'EUR') === 'EUR');
+  const given = eurL.filter(e => e.kind === 'cash').reduce((a, e) => a + N(e.amount), 0), costs = eurL.filter(e => e.kind === 'cost'), costSum = costs.reduce((a, e) => a + N(e.amount), 0);
+  const bal = cashBal(month);
+  const byCat = {}; costs.forEach(e => byCat[e.category || 'Ostalo'] = (byCat[e.category || 'Ostalo'] || 0) + N(e.amount));
+  const kindLbl = e => e.kind === 'cash' ? '<span class="pill">Gotovina vozaču</span>' : e.kind === 'return' ? '<span class="pill ok">Vraćeno firmi</span>' : `<span class="pill late" style="background:color-mix(in srgb,var(--gold) 16%,transparent);color:inherit">Trošak</span>`;
+  const rows = L.map((e, i) => `<tr class="dr ${i % 2 ? 'odd' : ''}" data-exp="${esc(e.id)}" style="cursor:pointer"><td class="rn">${i + 1}</td><td>${esc(fd(e.date))}</td><td>${kindLbl(e)}</td><td>${esc(e.driver || '—')}</td><td>${esc(e.vehicleId ? vLabel(vName(e.vehicleId)) : e.kind === 'cost' ? 'firma' : '—')}</td><td>${esc(e.kind === 'cost' ? e.category || '' : '')}</td><td>${esc(e.note || '')}${(e.files || []).map(f => f.url ? ` <a href="${esc(f.url)}" target="_blank" rel="noopener" title="${esc(f.name)}">📎</a>` : ' 📎').join('')}</td><td>${esc(e.kind === 'cost' ? EXP_PAY[e.pay] || '' : '')}${e.kind === 'cost' && e.pay === 'own' ? (e.settled ? ' <span class="pill ok">vraćeno</span>' : ' <span class="pill late">duguje se</span>') : ''}</td><td class="n"><b>${expCur(e.amount, e.currency)}</b></td><td><button class="del" data-expdel="${esc(e.id)}">Obriši</button></td></tr>`).join('');
+  return `<div class="top"><h1>Troškovnik · ${esc(mLabel(month))}</h1><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${monthNav()}<button id="exp-cash">+ Gotovina vozaču</button><button class="pri" id="exp-cost">+ Trošak</button></div></div>
+  <div class="figs"><div><span>Gotovina data vozačima</span><div class="fig-n">${eur(given)}</div></div><div><span>Troškovi ovog meseca</span><div class="fig-n">${eur(costSum)}</div></div><div><span>Gotovina još kod vozača</span><div class="fig-n">${eur(bal.reduce((a, b) => a + Math.max(0, b.left), 0))}</div></div><div><span>Firma duguje vozačima</span><div class="fig-n ${bal.some(b => b.own) ? 'hot' : ''}">${eur(bal.reduce((a, b) => a + b.own, 0))}</div></div></div>
+  <div class="card" style="margin-bottom:22px"><h2>Svi unosi · ${esc(mLabel(month))}</h2>${L.length ? `<div class="xlw"><table class="xl"><thead><tr class="hd"><th class="rn">#</th><th>Datum</th><th>Vrsta</th><th>Vozač</th><th>Kombi</th><th>Kategorija</th><th style="min-width:200px">Opis</th><th>Plaćeno</th><th>Iznos</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><p class="note">Klik na red otvara unos za izmenu. Troškovi sa kombijem ulaze u „Zarada po kombiju“ (kolona Troškovnik €), a troškovi firme bez kombija se dele jednako na sve kombije.</p>` : '<div class="empty">Nema unosa za ovaj mesec. Dodajte „+ Gotovina vozaču“ kad date novac, ili „+ Trošak“ za trošak na putu ili firme (npr. pukla guma).</div>'}</div>
+  <div class="grid2"><div class="card"><h2>Gotovina po vozaču</h2>${bal.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Vozač</th><th class="n">Dato</th><th class="n">Potrošeno iz gotovine</th><th class="n">Vraćeno</th><th class="n">Ostalo kod vozača</th><th class="n">Firma mu duguje</th><th></th></tr></thead><tbody>${bal.map(b => `<tr><td><b>${esc(b.d)}</b></td><td class="n">${eur2(b.given)}</td><td class="n">${eur2(b.spent)}</td><td class="n">${eur2(b.back)}</td><td class="n" style="color:${b.left < 0 ? 'var(--red)' : 'inherit'}"><b>${eur2(b.left)}</b></td><td class="n" style="color:${b.own ? 'var(--red)' : 'inherit'}">${b.own ? eur2(b.own) : '—'}</td><td style="white-space:nowrap">${b.left > 0 ? `<button class="del" data-expret="${esc(b.d)}">Vratio ostatak</button>` : ''}${b.own ? `<button class="del" data-expown="${esc(b.d)}">Isplaćeno vozaču</button>` : ''}</td></tr>`).join('')}</tbody></table></div><p class="note">Stanje je ukupno do kraja ${esc(mLabel(month))}, u evrima. „Ostalo kod vozača“ = dato − potrošeno iz te gotovine − vraćeno; minus znači da je vozač potrošio više nego što je dobio.</p>` : '<p class="note">Još nema gotovine date vozačima.</p>'}</div>
+  <div class="card"><h2>Troškovi po kategoriji</h2>${Object.keys(byCat).length ? `<div class="bars">${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="r"><div><b>${esc(k)}</b></div><div class="t"><i style="width:${(v / Math.max(...Object.values(byCat)) * 100).toFixed(1)}%"></i></div><div class="v">${eur(v)}</div></div>`).join('')}</div>` : '<p class="note">Nema troškova ovog meseca.</p>'}</div></div>`;
+}
+function openExp(e0, kind) {
+  const e = e0 ? clone(e0) : {id: uid('x'), kind, date: today(), currency: 'EUR', pay: kind === 'cost' ? 'cash' : '', category: kind === 'cost' ? 'Ostalo' : ''};
+  const isCost = e.kind === 'cost', names = drvNames();
+  showOv(`<div class="mh"><h2>${e0 ? 'Izmena · ' : ''}${e.kind === 'cash' ? 'Gotovina data vozaču' : e.kind === 'return' ? 'Vozač vratio gotovinu' : 'Trošak'}</h2><button id="x" aria-label="Zatvori">✕</button></div>
+  <div class="fg">
+    <label class="f">Datum<input id="ex-date" type="date" value="${esc(e.date || today())}"></label>
+    <label class="f">Iznos<input id="ex-amt" type="number" step="0.01" min="0" value="${esc(e.amount ?? '')}" placeholder="npr. 200"></label>
+    <label class="f">Valuta<select id="ex-cur">${['EUR', 'RSD', 'HUF', 'CZK', 'PLN', 'RON', 'BGN', 'CHF', 'GBP', 'BAM', 'MKD'].map(c => `<option ${c === (e.currency || 'EUR') ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+    <label class="f">Vozač${isCost ? ' (ako je on platio ili je trošak na njegovoj turi)' : ''}<input id="ex-drv" list="ex-drvl" value="${esc(e.driver || '')}" placeholder="${isCost ? 'prazno = trošak firme' : 'ime vozača'}"><datalist id="ex-drvl">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+    <label class="f">Kombi<select id="ex-veh"><option value="">${isCost ? '— firma (bez kombija) —' : '—'}</option>${S.vehicles.map(v => `<option value="${esc(v.id)}" ${v.id === e.vehicleId ? 'selected' : ''}>${esc(vLabel(v))}${v.driver ? ' · ' + esc(v.driver) : ''}</option>`).join('')}</select></label>
+    ${isCost ? `<label class="f">Kategorija<select id="ex-cat">${EXP_CAT.map(c => `<option ${c === e.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    <label class="f">Ko je platio<select id="ex-pay">${Object.entries(EXP_PAY).map(([k, l]) => `<option value="${k}" ${k === e.pay ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
+    <label class="f w">Opis<input id="ex-note" value="${esc(e.note || '')}" placeholder="${isCost ? 'npr. pukla guma, A1 kod Niša, nova guma + montaža' : 'npr. akontacija za turu DE → BG'}"></label>
+    ${isCost && drive ? `<label class="f w">Račun / slika (ide na Drive)<input id="ex-file" type="file" accept="application/pdf,image/*"></label>` : ''}
+    ${(e.files || []).length ? `<p class="note w">Priloženo: ${e.files.map(f => f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a>` : esc(f.name)).join(', ')}</p>` : ''}
+    ${isCost && e.pay === 'own' && e0 ? `<label class="f w" style="display:flex;flex-direction:row;gap:8px;align-items:center"><input id="ex-set" type="checkbox" ${e.settled ? 'checked' : ''} style="width:auto;min-height:auto"> Vozaču je vraćen novac</label>` : ''}
+  </div>
+  <div class="act"><button id="x2">Otkaži</button><button class="pri" id="ex-save">Sačuvaj</button></div>`);
+  $('#x').onclick = $('#x2').onclick = hideOv;
+  // izbor vozača popuni njegov kombi, izbor kombija popuni vozača
+  $('#ex-drv').onchange = () => { const v = S.vehicles.find(v => (v.driver || '').trim() === $('#ex-drv').value.trim()) || vName(S.roles.find(r => r.role === 'driver' && r.name === $('#ex-drv').value.trim())?.vehicleId); if (v && !$('#ex-veh').value) $('#ex-veh').value = v.id; };
+  $('#ex-veh').onchange = () => { const v = vName($('#ex-veh').value); if (v?.driver && !$('#ex-drv').value.trim() && e.kind !== 'cost') $('#ex-drv').value = v.driver; };
+  $('#ex-save').onclick = async () => {
+    const amt = N($('#ex-amt').value); if (!(amt > 0)) return toast('Upišite iznos.');
+    Object.assign(e, {date: $('#ex-date').value || today(), amount: Math.round(amt * 100) / 100, currency: $('#ex-cur').value, driver: $('#ex-drv').value.trim(), vehicleId: $('#ex-veh').value, note: $('#ex-note').value.trim()});
+    if (isCost) { e.category = $('#ex-cat').value; e.pay = $('#ex-pay').value; if ((e.pay === 'cash' || e.pay === 'own') && !e.driver) return toast('Za trošak iz gotovine vozača ili koji je vozač platio lično, izaberite vozača.'); if ($('#ex-set')) e.settled = $('#ex-set').checked; }
+    if (e.kind === 'cash' && !e.driver) return toast('Izaberite vozača kome ste dali gotovinu.');
+    e.month = e.date.slice(0, 7); e.by = e.by || myId || '';
+    const file = $('#ex-file')?.files?.[0];
+    hideOv(); await put('expenses', e); MS.F = e.month;
+    if (file) await driveSave('expenses', e.id, file, 'Troškovi', 'Račun');
+    toast('Sačuvano u Troškovniku.');
+  };
+}
+function bindTroskovi(app) {
+  $('#exp-cash').onclick = () => openExp(null, 'cash');
+  $('#exp-cost').onclick = () => openExp(null, 'cost');
+  app.querySelectorAll('tr[data-exp]').forEach(r => r.onclick = ev => { if (ev.target.closest('button,a')) return; openExp(S.expenses.find(x => x.id === r.dataset.exp)); });
+  app.querySelectorAll('[data-expdel]').forEach(b => b.onclick = async ev => {
+    ev.stopPropagation();
+    if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Sigurno?'; setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Obriši'; }, 4000); return; }
+    const back = clone(S.expenses.find(x => x.id === b.dataset.expdel)); await del('expenses', back.id);
+    const t = $('#toast'); t.innerHTML = ''; t.append('Unos obrisan. '); const u = document.createElement('button'); u.textContent = 'Vrati'; u.onclick = () => { t.style.display = 'none'; put('expenses', back); }; t.append(u); t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 9000);
+  });
+  // vozač vratio ostatak gotovine: unos „vraćeno“ na današnji dan
+  app.querySelectorAll('[data-expret]').forEach(b => b.onclick = () => { const r = cashBal(month).find(x => x.d === b.dataset.expret); if (!r) return; openExp({id: uid('x'), kind: 'return', date: today(), currency: 'EUR', driver: r.d, amount: Math.round(r.left * 100) / 100, note: 'Vraćen ostatak gotovine'}); });
+  app.querySelectorAll('[data-expown]').forEach(b => b.onclick = async () => { const d = b.dataset.expown; const L = S.expenses.filter(e => e.kind === 'cost' && e.pay === 'own' && !e.settled && e.driver === d && e.month <= month); for (const e of L) await put('expenses', {...clone(e), settled: true, settledAt: today()}); toast(`Označeno: ${d} je isplaćen (${L.length} ${L.length === 1 ? 'trošak' : 'troškova'}).`); });
+}
 const CK = [['plata', 'Plata €'], ['doprinosi', 'Doprinosi €'], ['amortizacija', 'Amortizacija €'], ['kazne', 'Kazne €'], ['servis', 'Servis €'], ['gume', 'Gume €'], ['ostalo', 'Ostalo €']];
 function zaradaData() {
   const items = S.shared.find(x => x.id === month)?.items || [];
   const shTotal = items.reduce((a, x) => a + N(x.amount), 0), share = S.vehicles.length ? shTotal / S.vehicles.length : 0;
+  // troškovi iz Troškovnika bez kombija (troškovi firme) se dele jednako kao zajednički
+  const tkFirm = expOf(month).filter(e => e.kind === 'cost' && !e.vehicleId && (e.currency || 'EUR') === 'EUR').reduce((a, e) => a + N(e.amount), 0), tkShare = S.vehicles.length ? tkFirm / S.vehicles.length : 0;
   const rows = S.vehicles.map(v => {
     const c = S.costs.find(x => x.id === month + '_' + v.id) || {};
     const tr = S.trips.filter(t => t.vehicleId === v.id && t.month === month);
     const gor = S.fuel.filter(f => f.vehicleId === v.id && f.month === month && (!f.currency || f.currency === 'EUR')).reduce((a, f) => a + N(f.total), 0);
     const vals = Object.fromEntries(CK.map(([k]) => [k, c[k] !== undefined && c[k] !== '' ? N(c[k]) : k === 'amortizacija' ? N(v.amort) : 0]));
-    const cost = Object.values(vals).reduce((a, x) => a + x, 0) + gor + share, prihod = tr.reduce((a, t) => a + N(t.price), 0);
-    return {v, c, ture: tr.length, prihod, gor, vals, share, cost, zar: prihod - cost};
+    const tk = expOf(month).filter(e => e.kind === 'cost' && e.vehicleId === v.id && (e.currency || 'EUR') === 'EUR').reduce((a, e) => a + N(e.amount), 0);
+    const cost = Object.values(vals).reduce((a, x) => a + x, 0) + gor + tk + share + tkShare, prihod = tr.reduce((a, t) => a + N(t.price), 0);
+    return {v, c, ture: tr.length, prihod, gor, tk, vals, share: share + tkShare, cost, zar: prihod - cost};
   });
-  return {items, shTotal, share, rows};
+  return {items, shTotal, share, rows, tkFirm};
 }
 function viewZarada() {
   const d = zaradaData();
-  const cols = ['Kombi', 'Vozač', 'Broj tura', 'Prihod €', ...CK.slice(0, 3).map(x => x[1]), 'Gorivo €', ...CK.slice(3).map(x => x[1]), 'Udeo zajedničkih €', 'Ukupno troškovi €', 'Zarada €'];
-  let rn = 0; const sum = {ture: 0, prihod: 0, gor: 0, share: 0, cost: 0, zar: 0}; CK.forEach(([k]) => sum[k] = 0);
+  const cols = ['Kombi', 'Vozač', 'Broj tura', 'Prihod €', ...CK.slice(0, 3).map(x => x[1]), 'Gorivo €', 'Troškovnik €', ...CK.slice(3).map(x => x[1]), 'Udeo zajedničkih €', 'Ukupno troškovi €', 'Zarada €'];
+  let rn = 0; const sum = {ture: 0, prihod: 0, gor: 0, tk: 0, share: 0, cost: 0, zar: 0}; CK.forEach(([k]) => sum[k] = 0);
   const rows = d.rows.map((r, i) => {
-    sum.ture += r.ture; sum.prihod += r.prihod; sum.gor += r.gor; sum.share += r.share; sum.cost += r.cost; sum.zar += r.zar; CK.forEach(([k]) => sum[k] += r.vals[k]);
+    sum.ture += r.ture; sum.prihod += r.prihod; sum.gor += r.gor; sum.tk += r.tk; sum.share += r.share; sum.cost += r.cost; sum.zar += r.zar; CK.forEach(([k]) => sum[k] += r.vals[k]);
     const ci = k => inNum('costs:' + month + '_' + r.v.id + ':' + k, r.c[k] ?? '', k === 'amortizacija' && N(r.v.amort) ? String(r.v.amort) : '');
-    return `<tr class="dr ${i % 2 ? 'odd' : ''}"><td class="rn">${++rn}</td><td><b>${esc(r.v.plate || r.v.name)}</b></td><td>${esc(r.v.driver || '')}</td><td class="c">${r.ture || '—'}</td><td class="n" style="color:#1D7A46">${eur(r.prihod)}</td>${ci('plata')}${ci('doprinosi')}${ci('amortizacija')}<td class="n" style="color:#1D7A46">${r.gor ? eur(r.gor) : '—'}</td>${ci('kazne')}${ci('servis')}${ci('gume')}${ci('ostalo')}<td class="n">${eur(r.share)}</td><td class="n"><b>${eur(r.cost)}</b></td><td class="n ${r.zar < 0 ? 'zn' : r.zar > 0 ? 'zp' : ''}">${eur(r.zar)}</td></tr>`;
+    return `<tr class="dr ${i % 2 ? 'odd' : ''}"><td class="rn">${++rn}</td><td><b>${esc(r.v.plate || r.v.name)}</b></td><td>${esc(r.v.driver || '')}</td><td class="c">${r.ture || '—'}</td><td class="n" style="color:#1D7A46">${eur(r.prihod)}</td>${ci('plata')}${ci('doprinosi')}${ci('amortizacija')}<td class="n" style="color:#1D7A46">${r.gor ? eur(r.gor) : '—'}</td><td class="n" style="color:#1D7A46">${r.tk ? `<a href="#troskovi" title="Iz Troškovnika">${eur(r.tk)}</a>` : '—'}</td>${ci('kazne')}${ci('servis')}${ci('gume')}${ci('ostalo')}<td class="n">${eur(r.share)}</td><td class="n"><b>${eur(r.cost)}</b></td><td class="n ${r.zar < 0 ? 'zn' : r.zar > 0 ? 'zp' : ''}">${eur(r.zar)}</td></tr>`;
   }).join('');
-  const tot = `<tr class="tt"><td class="rn">${++rn}</td><td colspan="2">UKUPNO FIRMA</td><td class="c">${sum.ture}</td><td class="n">${eur(sum.prihod)}</td>${['plata', 'doprinosi', 'amortizacija'].map(k => `<td class="n">${eur(sum[k])}</td>`).join('')}<td class="n">${eur(sum.gor)}</td>${['kazne', 'servis', 'gume', 'ostalo'].map(k => `<td class="n">${eur(sum[k])}</td>`).join('')}<td class="n">${eur(sum.share)}</td><td class="n">${eur(sum.cost)}</td><td class="n">${eur(sum.zar)}</td></tr>`;
+  const tot = `<tr class="tt"><td class="rn">${++rn}</td><td colspan="2">UKUPNO FIRMA</td><td class="c">${sum.ture}</td><td class="n">${eur(sum.prihod)}</td>${['plata', 'doprinosi', 'amortizacija'].map(k => `<td class="n">${eur(sum[k])}</td>`).join('')}<td class="n">${eur(sum.gor)}</td><td class="n">${eur(sum.tk)}</td>${['kazne', 'servis', 'gume', 'ostalo'].map(k => `<td class="n">${eur(sum[k])}</td>`).join('')}<td class="n">${eur(sum.share)}</td><td class="n">${eur(sum.cost)}</td><td class="n">${eur(sum.zar)}</td></tr>`;
   const shRows = d.items.map((it, i) => `<tr class="dr ${i % 2 ? 'odd' : ''}"><td class="rn">${i + 1}</td><td class="in"><input data-sh="${i}:name" value="${esc(it.name || '')}" placeholder="npr. Knjigovođa"></td><td class="in"><input data-sh="${i}:amount" type="number" step="any" value="${esc(it.amount ?? '')}" style="text-align:right"></td><td class="n">${eur(N(it.amount) / (S.vehicles.length || 1))}</td><td><button class="del" data-shdel="${i}">Obriši</button></td></tr>`).join('');
   return `<div class="top"><h1>Zarada po kombiju · ${esc(mLabel(month))}</h1>${monthNav()}</div>
   <div class="card" style="margin-bottom:22px"><div class="top" style="margin-bottom:8px"><h2 style="margin:0">Prihod i troškovi po kombiju</h2><span style="display:flex;gap:8px;flex-wrap:wrap"><button id="zcopy">Prepiši plate, doprinose i amortizaciju iz prošlog meseca</button>${reportBar()}</span></div>
   <div class="xlw"><table class="xl">${xlHead(cols)}<tbody>${rows || ''}${tot}</tbody></table></div>
-  <p class="note">Prihod i broj tura dolaze iz Flote, a gorivo iz kartice Gorivo. Žuta polja upisujete. Amortizacija upisana jednom važi i za sledeće mesece. Zajednički troškovi se dele jednako na ${S.vehicles.length} kombija.</p></div>
+  <p class="note">Prihod i broj tura dolaze iz Flote, gorivo iz kartice Gorivo, a „Troškovnik €“ su troškovi upisani u Troškovniku za taj kombi (troškovi firme bez kombija dele se jednako i ulaze u udeo zajedničkih${d.tkFirm ? ': ' + eur(d.tkFirm) + ' ovog meseca' : ''}). Žuta polja upisujete. Amortizacija upisana jednom važi i za sledeće mesece. Zajednički troškovi se dele jednako na ${S.vehicles.length} kombija.</p></div>
   <div class="card"><h2>Zajednički troškovi · ${esc(mLabel(month))}</h2>
   <div class="xlw" style="max-width:640px"><table class="xl"><thead><tr class="lt"><th class="rn"></th><th>A</th><th>B</th><th>C</th><th></th></tr><tr class="hd"><th class="rn">#</th><th style="min-width:240px">Stavka</th><th>Iznos €</th><th>Po kombiju €</th><th></th></tr></thead><tbody>${shRows}<tr class="sb"><td class="rn">${d.items.length + 1}</td><td>Ukupno zajednički</td><td class="n">${eur(d.shTotal)}</td><td class="n">${eur(d.share)}</td><td></td></tr></tbody></table></div>
   <div class="act" style="justify-content:flex-start"><button id="shadd">+ Dodaj stavku</button>${d.items.length ? '' : '<button id="shcopy">Prepiši iz prošlog meseca</button>'}</div></div>`;
@@ -1567,7 +1652,8 @@ const qv = v => String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 const safeName = v => String(v || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120);
 function drivePath(col, o, sub) {
   const m = o.month || monthOf(o);
-  if (col === 'trips' || col === 'fuel') { const v = vName(o.vehicleId); return ['PLANET GLOBAL', 'Flota', safeName(v ? [v.plate || v.name, v.driver].filter(Boolean).join(' – ') : 'Bez vozila'), m, sub]; }
+  if (col === 'expenses' && !o.vehicleId) return ['PLANET GLOBAL', 'Troškovi', m, sub];
+  if (col === 'trips' || col === 'fuel' || col === 'expenses') { const v = vName(o.vehicleId); return ['PLANET GLOBAL', 'Flota', safeName(v ? [v.plate || v.name, v.driver].filter(Boolean).join(' – ') : 'Bez vozila'), m, sub]; }
   return ['PLANET GLOBAL', 'Logistika', m, sub];
 }
 async function ensureFolder(path) {
@@ -2096,7 +2182,7 @@ function render() {
   if (route === 'posao') { const id = h.slice(6); if (editing === id && $('#jf')) return; editing = id; }
   else editing = null;
   const app = $('#app');
-  app.innerHTML = payAlerts() + (route === 'vozila' ? viewVozilo(h.slice(7)) + accessCard() : route === 'logistika' ? viewLog() : route === 'kontakti' ? viewKontakti() : route === 'opomene' ? viewOpomene() : route === 'zarada' ? viewZarada() : route === 'odrzavanje' ? viewOdr() : route === 'gorivo' ? viewFuel() : route === 'posao' ? viewPosao(h.slice(6)) : viewFlota());
+  app.innerHTML = payAlerts() + (route === 'vozila' ? viewVozilo(h.slice(7)) + accessCard() : route === 'logistika' ? viewLog() : route === 'kontakti' ? viewKontakti() : route === 'opomene' ? viewOpomene() : route === 'zarada' ? viewZarada() : route === 'troskovi' ? viewTroskovi() : route === 'odrzavanje' ? viewOdr() : route === 'gorivo' ? viewFuel() : route === 'posao' ? viewPosao(h.slice(6)) : viewFlota());
   app.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { MS[mKey()] = mShift(month, +b.dataset.m); render(); });
   app.querySelectorAll('[data-sel]').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); const b = $('#link'); if (b) b.disabled = sel.size < 2; });
   $('#link') && ($('#link').onclick = () => { const ts = S.trips.filter(t => sel.has(t.id)); if (ts.some(t => t.groupId)) return toast('Neka od izabranih tura je već povezana. Prvo je razdvojite.'); openGroup(ts); });
@@ -2132,6 +2218,7 @@ function render() {
   $('#editv') && ($('#editv').onclick = () => openVeh(vName(h.slice(7)) || S.vehicles[0]));
   if (route === 'posao') { const j = S.jobs.find(x => x.id === h.slice(6)); if (j) bindPosao(j); }
   if (route === 'opomene') bindOpomene();
+  if (route === 'troskovi') bindTroskovi(app);
   $('#gmc') && ($('#gmc').onclick = loadInbox);
   $('#stchk') && ($('#stchk').onclick = checkStatuses);
   $('#stask') && ($('#stask').onclick = askAll);
@@ -2169,7 +2256,7 @@ render();
     if (col === 'trips' || col === 'vehicles') syncDriversSoon();
     render();
   }, e => { clearTimeout(timer); sync.textContent = 'Greška baze: ' + e.code; }));
-  ['costs', 'shared', 'reports', 'invdocs'].forEach(col => db.collection(col).onSnapshot(s => { S[col] = s.docs.map(d => ({...d.data(), id: d.id})); if (['zarada', 'logistika', 'flota'].includes(route) && !document.activeElement?.closest?.('.xl')) render(); }, () => {}));
+  ['costs', 'shared', 'reports', 'invdocs', 'expenses'].forEach(col => db.collection(col).onSnapshot(s => { S[col] = s.docs.map(d => ({...d.data(), id: d.id})); if (['zarada', 'logistika', 'flota', 'troskovi'].includes(route) && !document.activeElement?.closest?.('.xl') && !$('#ov')?.classList.contains('on')) render(); }, () => {}));
   ['roles', 'join', 'drv'].forEach(col => db.collection(col).onSnapshot(s => { S[col] = s.docs.map(d => ({...d.data(), id: d.id})); if (col === 'roles') watchQueues(); if (col !== 'drv' || !s.metadata.fromCache) syncDriversSoon(); if (route === 'vozila') render(); }, () => {}));
   db.doc('meta/counters').onSnapshot(s => { if (s.exists) { S.meta = {...S.meta, ...s.data()}; if (route === 'kontakti' && document.activeElement?.id !== 'mtpl' && document.activeElement?.id !== 'msub') render(); } }, () => {});
 })();
