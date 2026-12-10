@@ -475,6 +475,41 @@ function create({ store, auth, Auth, readBody, send, fail }) {
   setInterval(async () => { try { if (mxd.configured) { const r = await paySync(); if (r.marked?.length) console.log("Minimax plaćeno:", r.marked.join(", ")); } } catch (e) { console.error("Minimax paysync:", e.message); } }, 30 * 60 * 1000);
   setTimeout(() => paySync().catch(e => console.error("Minimax paysync:", e.message)), 90 * 1000);
 
+  /* ---------- jednokratno (10.12.2026): PDF računa od 2026-466 do poslednjeg u nov folder na Drive-u ----------
+     Pokreće se samo jednom posle deploya (secrets job:<id>); stanje (bez ličnih podataka) na /api/t/_job?id=<id> */
+  const EXPORT_JOBS = [{ id: "racuni-2026-466", year: 2026, from: 466 }];
+  async function exportInvoices(J) {
+    const key = "job:" + J.id, prev = getS(key) ? JSON.parse(getS(key)) : null;
+    if (prev && !(prev.status === "greška" && !prev.done)) return; // ponovo samo ako ništa nije urađeno
+    const st = { status: "radi", at: new Date().toISOString(), done: 0, total: 0, errors: [] };
+    setS(key, JSON.stringify(st));
+    try {
+      if (!mxd.configured || !googleOn()) throw new Error("Minimax ili Google nije povezan");
+      const list = await mxd.issuedFrom(J.year, J.from);
+      st.total = list.length; st.first = list[0]?.num || ""; st.last = list[list.length - 1]?.num || "";
+      if (!list.length) throw new Error("nema izdatih računa od " + J.year + "-" + J.from);
+      const name = `Računi ${st.first} do ${st.last} (izvoz ${ljDate().split("-").reverse().join(".")})`;
+      const parent = await ensurePath(["PLANET GLOBAL"]);
+      const f = (await drive.create_file({ title: name, parentId: parent, contentMimeType: FOLDER })).payload;
+      st.folder = name; st.folderUrl = f.viewUrl;
+      for (const x of list) {
+        try {
+          const pdf = await mxd.issuedPdf(x.id);
+          if (!pdf.base64) throw new Error("prazan PDF");
+          const safe = s => String(s || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+          await drive.create_file({ title: `Racun ${x.num}${x.customer ? " - " + safe(x.customer) : ""}.pdf`, parentId: f.id, contentMimeType: "application/pdf", base64Content: pdf.base64 });
+          st.done++;
+        } catch (e) { st.errors.push(x.num + ": " + String(e.message || e).slice(0, 160)); }
+        setS(key, JSON.stringify(st));
+        await new Promise(r => setTimeout(r, 400));
+      }
+      st.status = st.errors.length ? "gotovo uz greške" : "gotovo";
+    } catch (e) { st.status = "greška"; st.errors.push(String(e.message || e).slice(0, 300)); }
+    st.end = new Date().toISOString(); setS(key, JSON.stringify(st));
+    console.log("Izvoz računa", J.id, st.status, st.done + "/" + st.total);
+  }
+  setTimeout(() => { (async () => { for (const J of EXPORT_JOBS) await exportInvoices(J); })().catch(e => console.error("izvoz računa:", e.message)); }, 60 * 1000);
+
   /* ---------- jednokratni uvoz održavanja (Nemanja, Anoop, Arun, Goce) iz starog programa ---------- */
   const ODR_IMPORT = [
     { reg: "KPPZ-009", driver: "Nemanja", km: 299196, regExp: "2027-01-03", vigSI: "2027-11-02", log: [["2021-09-06", "Tehnički pregled vozila", 34], ["2026-01-03", "Tehnički pregled vozila · zavarovanje"], ["2026-11-02", "Vinjeta"]] },
@@ -554,6 +589,11 @@ function create({ store, auth, Auth, readBody, send, fail }) {
   const ST_NEXT = { loaded: "utovareno", delivered: "istovareno" };
   function withStatus(j, s, note) { const log = [...(j.statusLog || []), { date: new Date().toISOString(), status: s, note: note || "", source: "prevoznik (link)" }].slice(-40); return { status: s, statusLog: log }; }
   async function publicRoute(req, res, p, m, url) {
+    if (m === "GET" && p === "/api/t/_job") { // stanje jednokratnog izvoza: brojevi i greške, bez imena kupaca
+      const v = getS("job:" + String(url.searchParams.get("id") || "").replace(/[^\w-]/g, ""));
+      const j = v ? JSON.parse(v) : null;
+      return send(res, 200, j ? { status: j.status, done: j.done, total: j.total, first: j.first, last: j.last, folder: j.folder, errors: (j.errors || []).map(e => e.split(":")[0] + ": " + e.split(":").slice(1).join(":").replace(/[\w.+-]+@[\w.-]+/g, "…").slice(0, 120)), start: j.at, end: j.end } : { status: "nije pokrenuto" });
+    }
     const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
     if (m === "GET" && /^\/t\/[A-Za-z0-9]+$/.test(p)) {
       return fs.readFile(TRACK_HTML, (e, b) => e ? fail(res, 404, "not_found", "Nema") : send(res, 200, b, { "Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex" }));

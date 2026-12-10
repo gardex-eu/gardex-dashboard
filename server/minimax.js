@@ -210,6 +210,30 @@ function createMinimax() {
     return out;
   }
 
+  // izdati računi jedne godine od broja (npr. 2026, 466): [{id, num, n, date, customer, type}], po broju
+  async function issuedFrom(year, fromNo) {
+    const out = [];
+    for (let page = 1; page <= 20; page++) {
+      const j = await call("GET", await O(`issuedinvoices?DateIssuedFrom=${year}-01-01&DateIssuedTo=${year}-12-31&PageSize=500&CurrentPage=${page}`));
+      const r = rows(j);
+      for (const x of r) {
+        const raw = String(x.InvoiceNumber ?? ""), n = parseInt(raw.includes("-") ? raw.split("-").pop() : raw, 10);
+        const yr = x.Year || (raw.includes("-") ? parseInt(raw, 10) : year);
+        if (x.Status && x.Status !== "I") continue; // samo izdati, ne osnutki
+        if (String(yr) !== String(year) || !(n >= fromNo)) continue;
+        out.push({ id: x.IssuedInvoiceId, n, num: year + "-" + n, date: String(x.DateIssued || "").slice(0, 10), customer: x.Customer?.Name || "", type: x.InvoiceType || "" });
+      }
+      if (r.length < 500) break;
+    }
+    return out.sort((a, b) => a.n - b.n);
+  }
+  // PDF već izdatog računa (Minimax ga ponovo generiše, račun se ne menja)
+  async function issuedPdf(id) {
+    const rv = (await call("GET", await O("issuedinvoices/" + id))).RowVersion;
+    const j = await call("PUT", await O(`issuedinvoices/${id}/actions/generatepdf?rowVersion=${encodeURIComponent(rv)}`));
+    return { base64: j?.Data?.AttachmentData || "", fileName: j?.Data?.AttachmentFileName || "" };
+  }
+
   // plaćeni računi (zeleno u Minimaxu) od datuma: [{id, nums:[...], paidValue, date}]
   async function paidSince(from) {
     const out = [];
@@ -285,7 +309,7 @@ function createMinimax() {
     return { id: Number(id) || id, number: pdf.InvoiceNumber, pdf: pdf.PdfBase64, fileName: pdf.FileName, kind, vatPercent: vat.percent, total: Math.round(total * 100) / 100 };
   }
 
-  return { configured, tools, test, paidSince, sale, saleKind, reset: () => { cache = {}; } };
+  return { configured, tools, test, paidSince, issuedFrom, issuedPdf, sale, saleKind, reset: () => { cache = {}; } };
 }
 
 module.exports = { createMinimax };
