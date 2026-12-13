@@ -1985,7 +1985,6 @@ function docBtn(t, folder, label) {
   const f = [...(t.files || [])].reverse().find(x => x.folder === folder);
   if (f?.url) return `<a class="btn" style="min-height:34px;padding:5px 10px;font-size:13px;text-decoration:none;display:inline-block" href="${esc(f.url)}" target="_blank" rel="noopener">${label}</a>`;
   if (folder === 'Dobavnice-CMR' && t.cmrReceived) return `<span class="pill ok">${label} ✓</span>`;
-  if (folder === 'Dobavnice-CMR' && (t.drvLoadedAt || t.drvAcceptedAt)) return `<span class="pill" title="${esc(t.drvLoadedAt ? 'Vozač potvrdio utovar ' + fd(t.drvLoadedAt.slice(0, 10)) + ' ' + new Date(t.drvLoadedAt).toTimeString().slice(0, 5) : 'Vozač prihvatio nalog ' + fd(t.drvAcceptedAt.slice(0, 10)))}">${t.drvLoadedAt ? '📦 utovareno' : '✅ prihvaćen'}</span>`;
   return `<span class="pill" style="opacity:.55">${label} —</span>`;
 }
 async function matchCmr(file, vehId) {
