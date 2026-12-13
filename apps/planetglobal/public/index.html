@@ -1041,7 +1041,7 @@ function drvPayload(r) {
   const v = vName(r.vehicleId);
   const trips = S.trips.filter(t => t.vehicleId === r.vehicleId && (!t.cmrReceived || (t.to?.date || t.from?.date || '') >= addDays(today(), -DRV_KEEP)))
     .sort((a, b) => (a.from?.date || '').localeCompare(b.from?.date || '')).slice(-40)
-    .map(t => ({id: t.id, orderNo: t.orderNo || '', from: {city: t.from?.city || '', text: t.from?.text || '', date: t.from?.date || '', time: t.from?.time || '', ref: t.from?.ref || ''}, to: {city: t.to?.city || '', text: t.to?.text || '', date: t.to?.date || '', time: t.to?.time || '', ref: t.to?.ref || ''}, goods: t.goods || '', pallets: t.pallets || '', weightKg: t.weightKg || '', note: t.driverNote || '', cmr: !!t.cmrReceived}));
+    .map(t => ({id: t.id, orderNo: t.orderNo || '', from: {city: t.from?.city || '', text: t.from?.text || '', date: t.from?.date || '', time: t.from?.time || '', ref: t.from?.ref || ''}, to: {city: t.to?.city || '', text: t.to?.text || '', date: t.to?.date || '', time: t.to?.time || '', ref: t.to?.ref || ''}, goods: t.goods || '', pallets: t.pallets || '', weightKg: t.weightKg || '', note: t.driverNote || '', cmr: !!t.cmrReceived, accepted: t.drvAcceptedAt || '', loaded: t.drvLoadedAt || ''}));
   return {name: r.name || '', plate: v ? vLabel(v) : '', vehicleId: r.vehicleId || '', mail: S.meta.dispatchEmail || DISPATCH, trips};
 }
 let syncTm = null, syncing = false;
@@ -1150,6 +1150,15 @@ async function processQueue(who) {
   const role = S.roles.find(r => r.id === who); if (!role) return;
   for (const it of (QUEUE[who] || []).filter(x => !x.done && !qBusy.has(x.id))) {
     if (qBusy.has(it.id)) continue;
+    if (it.type === 'status') {
+      qBusy.add(it.id);
+      try {
+        const ref = db.doc(`cmrq/${who}/items/${it.id}`), t = S.trips.find(x => x.id === it.tripId);
+        if (t) { const x = clone(t), k = it.step === 'loaded' ? 'drvLoadedAt' : 'drvAcceptedAt'; if (!x[k]) { x[k] = it.at; if (it.step === 'loaded' && !x.drvAcceptedAt) x.drvAcceptedAt = it.at; if (it.geo) x[k === 'drvLoadedAt' ? 'drvLoadedGeo' : 'drvAcceptedGeo'] = it.geo; await put('trips', x); } }
+        await ref.update({done: true, doneAt: today(), result: t ? 'status upisan' : 'tura obrisana'});
+      } catch (e) { qBusy.delete(it.id); }
+      continue;
+    }
     if (it.type === 'cmr' && !drive) continue;
     if (it.type === 'fuel' && (!drive || !sample)) continue;
     qBusy.add(it.id);
@@ -1212,17 +1221,30 @@ function viewDriver() {
   const fuel = Object.entries(D.sent).filter(([k]) => k.startsWith('fuel:')).map(([, v]) => v).sort().reverse().slice(0, 3);
   return `<div class="top"><h1 style="font-size:24px">${esc(d.plate || '')}<small class="note" style="display:block;margin:2px 0 0">${esc(D.role.name || d.name || '')}</small></h1></div>
   <div class="dcard"><button class="pri dbig" id="dfuel">⛽ Sipanje: slikaj račun i km</button>${fuel.length ? `<p class="note">Poslato: ${fuel.map(f => esc(fd(f.slice(0, 10)) + ' ' + f.slice(11, 16))).join(' · ')}</p>` : ''}</div>
-  <h2>Moji nalozi</h2>${trips.length ? trips.map(t => { const sent = D.sent['cmr:' + t.id]; const st = t.cmr ? '<span class="pill ok">CMR primljen</span>' : sent ? '<span class="pill">CMR poslat</span>' : '<span class="pill late">čeka CMR</span>'; return `<div class="dcard"><div class="top" style="margin:0 0 6px"><h3>${esc(t.from.city)} → ${esc(t.to.city)}</h3>${st}</div>${t.orderNo ? `<p class="note" style="margin:0">Nalog ${esc(t.orderNo)}</p>` : ''}
+  <h2>Moji nalozi</h2>${trips.length ? trips.map(t => { const sent = D.sent['cmr:' + t.id];
+    // redosled: prihvati nalog → utovareno → tek onda slikaj CMR (status iz kancelarije ili sa ovog telefona)
+    const acc = t.accepted || D.sent['acc:' + t.id] || sent, ld = t.loaded || D.sent['load:' + t.id] || sent, hm = v => v ? fd(String(v).slice(0, 10)) + ' ' + new Date(v).toTimeString().slice(0, 5) : '';
+    const st = t.cmr ? '<span class="pill ok">CMR primljen</span>' : sent ? '<span class="pill">CMR poslat</span>' : ld ? '<span class="pill late">utovareno · čeka CMR</span>' : acc ? '<span class="pill">prihvaćen</span>' : '<span class="pill late">novi nalog</span>'; return `<div class="dcard"><div class="top" style="margin:0 0 6px"><h3>${esc(t.from.city)} → ${esc(t.to.city)}</h3>${st}</div>${t.orderNo ? `<p class="note" style="margin:0">Nalog ${esc(t.orderNo)}</p>` : ''}
     <p class="note" style="margin:8px 0 0"><b>Utovar</b> ${esc(fd(t.from.date))} ${esc(t.from.time)}</p><div class="ad">${esc(t.from.text || t.from.city)}</div>
     <p class="note" style="margin:0"><b>Istovar</b> ${esc(fd(t.to.date))} ${esc(t.to.time)}</p><div class="ad">${esc(t.to.text || t.to.city)}</div>
     ${[t.goods, t.pallets, t.weightKg ? t.weightKg + ' kg' : ''].filter(Boolean).length ? `<p class="note" style="margin:0 0 8px">${esc([t.goods, t.pallets, t.weightKg ? t.weightKg + ' kg' : ''].filter(Boolean).join(' · '))}</p>` : ''}${t.note ? `<p style="margin:0 0 8px"><b>Napomena:</b> ${esc(t.note)}</p>` : ''}
-    ${t.cmr ? '' : `<button class="${sent ? '' : 'pri'} dbig" data-dcmr="${esc(t.id)}">📄 ${sent ? 'Pošalji CMR ponovo' : 'Slikaj CMR'}</button>`}</div>`; }).join('') : '<div class="empty">Trenutno nemate dodeljenih naloga.</div>'}`;
+    ${acc || ld ? `<p class="note" style="margin:0 0 8px">${acc ? '✅ Prihvaćen ' + esc(hm(acc)) : ''}${ld ? ' · 📦 Utovareno ' + esc(hm(ld)) : ''}</p>` : ''}
+    ${t.cmr ? '' : !acc ? `<button class="pri dbig" data-dacc="${esc(t.id)}">✅ Prihvatam nalog</button>` : !ld ? `<button class="pri dbig" data-dload="${esc(t.id)}">📦 Utovareno</button>` : `<button class="${sent ? '' : 'pri'} dbig" data-dcmr="${esc(t.id)}">📄 ${sent ? 'Pošalji CMR ponovo' : 'Slikaj CMR'}</button>`}</div>`; }).join('') : '<div class="empty">Trenutno nemate dodeljenih naloga.</div>'}`;
 }
 function bindDriver() {
   $('#dfuel') && ($('#dfuel').onclick = fuelFlow);
   $('#jre') && ($('#jre').onclick = () => { delete D.sent.join; render(); });
   $('#jgo') && ($('#jgo').onclick = async e => { const n = $('#jn').value.trim(); if (n.length < 3) return toast('Upišite ime i prezime.'); e.target.disabled = true; try { await db.doc('join/' + myId).set({name: n.slice(0, 80), email: user?.email || '', at: new Date().toISOString()}); markSent('join'); toast('Prijava poslata ✓'); render(); } catch (er) { toast('Prijava nije poslata, pokušajte ponovo.'); } e.target.disabled = false; });
   document.querySelectorAll('[data-dcmr]').forEach(b => b.onclick = () => cmrFlow(b.dataset.dcmr));
+  // status ture ide u kancelariju preko istog reda kao CMR (cmrq), bez slika
+  const step = async (b, kind, key, msg) => {
+    if (kind === 'loaded' && !b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = '📦 Potvrdi: roba je utovarena'; return; }
+    b.disabled = true; const tripId = b.dataset[key === 'acc' ? 'dacc' : 'dload'], geo = await geoNow();
+    try { await db.doc(`cmrq/${myId}/items/${uid('q')}`).set({type: 'status', step: kind, tripId, blobs: [], at: new Date().toISOString(), geo, plate: D.drv?.plate || ''}); markSent(key + ':' + tripId); toast(msg); render(); }
+    catch (e) { toast('Nije poslato, pokušajte ponovo.'); b.disabled = false; }
+  };
+  document.querySelectorAll('[data-dacc]').forEach(b => b.onclick = () => step(b, 'accepted', 'acc', 'Nalog prihvaćen ✓'));
+  document.querySelectorAll('[data-dload]').forEach(b => b.onclick = () => step(b, 'loaded', 'load', 'Utovar potvrđen ✓ Posle istovara slikajte CMR.'));
 }
 /* camera: live only, no gallery */
 let camStream = null;
@@ -1963,6 +1985,7 @@ function docBtn(t, folder, label) {
   const f = [...(t.files || [])].reverse().find(x => x.folder === folder);
   if (f?.url) return `<a class="btn" style="min-height:34px;padding:5px 10px;font-size:13px;text-decoration:none;display:inline-block" href="${esc(f.url)}" target="_blank" rel="noopener">${label}</a>`;
   if (folder === 'Dobavnice-CMR' && t.cmrReceived) return `<span class="pill ok">${label} ✓</span>`;
+  if (folder === 'Dobavnice-CMR' && (t.drvLoadedAt || t.drvAcceptedAt)) return `<span class="pill" title="${esc(t.drvLoadedAt ? 'Vozač potvrdio utovar ' + fd(t.drvLoadedAt.slice(0, 10)) + ' ' + new Date(t.drvLoadedAt).toTimeString().slice(0, 5) : 'Vozač prihvatio nalog ' + fd(t.drvAcceptedAt.slice(0, 10)))}">${t.drvLoadedAt ? '📦 utovareno' : '✅ prihvaćen'}</span>`;
   return `<span class="pill" style="opacity:.55">${label} —</span>`;
 }
 async function matchCmr(file, vehId) {
