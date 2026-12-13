@@ -1197,12 +1197,117 @@ async function processQueue(who) {
 }
 function queueRetry() { for (const uid of Object.keys(QUEUE)) processQueue(uid); }
 
+/* ---------- jezik aplikacije za vozače: srpski (podrazumevano), engleski, hindi ----------
+   Prevodi se gotov tekst na ekranu (tekstovi su na srpskom u kodu); podaci (gradovi, adrese) se ne diraju */
+const DLANGS = {sr: 'Srpski', en: 'English', hi: 'हिन्दी'};
+let dLang = (() => { try { return localStorage.getItem('pgLang') || 'sr'; } catch (e) { return 'sr'; } })();
+const DL = [
+  ['Prijavite se da biste videli svoje naloge.', 'Sign in to see your orders.', 'अपने ऑर्डर देखने के लिए लॉग इन करें।'],
+  ['Učitavanje…', 'Loading…', 'लोड हो रहा है…'],
+  ['Prijava poslata ✓', 'Request sent ✓', 'अनुरोध भेज दिया गया ✓'],
+  ['Prijava poslata', 'Request sent', 'अनुरोध भेज दिया गया'],
+  ['Dispečer će vas povezati sa vozilom. Ova strana će se sama osvežiti.', 'The dispatcher will link you to a vehicle. This page will refresh by itself.', 'डिस्पैचर आपको वाहन से जोड़ देगा। यह पेज अपने आप रीफ़्रेश हो जाएगा।'],
+  ['Pošalji prijavu ponovo', 'Send the request again', 'अनुरोध दोबारा भेजें'],
+  ['Prijava vozača', 'Driver sign-up', 'ड्राइवर पंजीकरण'],
+  ['Upišite ime i prezime i pošaljite prijavu. Dispečer će vas povezati sa vašim vozilom.', 'Enter your full name and send the request. The dispatcher will link you to your vehicle.', 'अपना पूरा नाम लिखें और अनुरोध भेजें। डिस्पैचर आपको आपके वाहन से जोड़ देगा।'],
+  ['Ime i prezime', 'Full name', 'पूरा नाम'],
+  ['Pošalji prijavu', 'Send request', 'अनुरोध भेजें'],
+  ['Sipanje: slikaj račun i km', 'Refuelling: photo of receipt and km', 'ईंधन: रसीद और किलोमीटर की फ़ोटो लें'],
+  ['Moji nalozi', 'My orders', 'मेरे ऑर्डर'],
+  ['utovareno · čeka CMR', 'loaded · CMR pending', 'लोड हो गया · CMR बाकी'],
+  ['CMR primljen', 'CMR received', 'CMR मिल गया'],
+  ['CMR poslat ✓', 'CMR sent ✓', 'CMR भेज दिया गया ✓'],
+  ['CMR poslat', 'CMR sent', 'CMR भेजा गया'],
+  ['novi nalog', 'new order', 'नया ऑर्डर'],
+  ['prihvaćen', 'accepted', 'स्वीकार किया'],
+  ['Prihvatam nalog', 'I accept the order', 'ऑर्डर स्वीकार करें'],
+  ['Potvrdi: roba je utovarena', 'Confirm: goods are loaded', 'पुष्टि करें: माल लोड हो गया है'],
+  ['Utovareno', 'Loaded', 'लोड हो गया'],
+  ['Slikaj CMR', 'Photograph CMR', 'CMR की फ़ोटो लें'],
+  ['Pošalji CMR ponovo', 'Send CMR again', 'CMR दोबारा भेजें'],
+  ['Pošalji CMR', 'Send CMR', 'CMR भेजें'],
+  ['Trenutno nemate dodeljenih naloga.', 'You have no assigned orders right now.', 'अभी आपको कोई ऑर्डर नहीं दिया गया है।'],
+  ['Utovar', 'Loading', 'लोडिंग'],
+  ['Istovar', 'Unloading', 'अनलोडिंग'],
+  ['Napomena:', 'Note:', 'नोट:'],
+  ['Nalog prihvaćen ✓', 'Order accepted ✓', 'ऑर्डर स्वीकार किया ✓'],
+  ['Utovar potvrđen ✓ Posle istovara slikajte CMR.', 'Loading confirmed ✓ After unloading, photograph the CMR.', 'लोडिंग की पुष्टि हो गई ✓ अनलोडिंग के बाद CMR की फ़ोटो लें।'],
+  ['Nije poslato, pokušajte ponovo.', 'Not sent, please try again.', 'नहीं भेजा गया, फिर से कोशिश करें।'],
+  ['Upišite ime i prezime.', 'Enter your full name.', 'पूरा नाम लिखें।'],
+  ['Prijava nije poslata, pokušajte ponovo.', 'Request not sent, please try again.', 'अनुरोध नहीं भेजा गया, फिर से कोशिश करें।'],
+  ['Slanje nije uspelo, pokušajte ponovo.', 'Sending failed, please try again.', 'भेजना असफल रहा, फिर से कोशिश करें।'],
+  ['Sipanje poslato ✓', 'Refuelling sent ✓', 'ईंधन की जानकारी भेज दी गई ✓'],
+  ['Poslato ✓', 'Sent ✓', 'भेज दिया गया ✓'],
+  ['Stavite CMR na ravnu podlogu, ceo papir u kadru, bez senke.', 'Put the CMR on a flat surface, the whole sheet in the frame, no shadow.', 'CMR को समतल जगह पर रखें, पूरा कागज़ फ़्रेम में हो, छाया न हो।'],
+  ['Otvori kameru', 'Open camera', 'कैमरा खोलें'],
+  ['Slika mora biti napravljena sada. Stare slike iz galerije se ne primaju.', 'The photo must be taken now. Old photos from the gallery are not accepted.', 'फ़ोटो अभी लेनी होगी। गैलरी की पुरानी फ़ोटो स्वीकार नहीं की जाती।'],
+  ['Ova slika nije upravo slikana. Slikajte ponovo kamerom.', 'This photo was not just taken. Take it again with the camera.', 'यह फ़ोटो अभी नहीं ली गई है। कैमरे से दोबारा फ़ोटो लें।'],
+  ['Otkaži', 'Cancel', 'रद्द करें'],
+  ['Slikaj ponovo', 'Retake', 'दोबारा फ़ोटो लें'],
+  ['Slikaj', 'Take photo', 'फ़ोटो लें'],
+  ['Uglovi papira', 'Paper corners', 'कागज़ के कोने'],
+  ['Uglovi računa', 'Receipt corners', 'रसीद के कोने'],
+  ['Povucite 4 zlatna kruga na uglove papira.', 'Drag the 4 gold circles to the corners of the paper.', '4 सुनहरे गोलों को कागज़ के कोनों पर खींचें।'],
+  ['U boji', 'In colour', 'रंगीन'],
+  ['Skeniraj', 'Scan', 'स्कैन करें'],
+  ['Proverite da li se sve jasno čita. Od strana se pravi PDF i ide u kancelariju.', 'Check that everything is readable. The pages become a PDF and go to the office.', 'जाँच लें कि सब कुछ साफ़ पढ़ा जा सकता है। पेजों से PDF बनकर ऑफ़िस जाएगा।'],
+  ['+ Dodaj stranu', '+ Add page', '+ पेज जोड़ें'],
+  ['Ponovi poslednju', 'Retake last page', 'आख़िरी पेज दोबारा लें'],
+  ['Pripremam…', 'Preparing…', 'तैयार हो रहा है…'],
+  ['Sipanje 1/2 · račun', 'Refuelling 1/2 · receipt', 'ईंधन 1/2 · रसीद'],
+  ['Slikajte račun sa pumpe, ceo i čitljiv.', 'Photograph the pump receipt, whole and readable.', 'पंप की रसीद की पूरी और साफ़ फ़ोटो लें।'],
+  ['Sipanje 2/2 · kilometraža', 'Refuelling 2/2 · odometer', 'ईंधन 2/2 · किलोमीटर'],
+  ['Slikajte tablu (kilometar sat) sa upaljenim kontaktom, da se jasno vide kilometri.', 'Photograph the dashboard (odometer) with the ignition on, so the km are clearly visible.', 'इग्निशन चालू करके डैशबोर्ड (ओडोमीटर) की फ़ोटो लें, ताकि किलोमीटर साफ़ दिखें।'],
+  ['Sipanje', 'Refuelling', 'ईंधन'],
+  ['Kilometraža (ako se ne vidi dobro na slici)', 'Odometer km (if not clear in the photo)', 'किलोमीटर (अगर फ़ोटो में साफ़ न दिखे)'],
+  ['Napomena (nije obavezno)', 'Note (optional)', 'नोट (ज़रूरी नहीं)'],
+  ['Pošalji sipanje', 'Send refuelling', 'ईंधन की जानकारी भेजें'],
+  ['Pošalji mejlom', 'Send by email', 'ईमेल से भेजें'],
+  ['Naslov ne menjajte.', 'Do not change the subject.', 'विषय न बदलें।'],
+  ['Otvori mejl', 'Open email', 'ईमेल खोलें'],
+  ['Jezik', 'Language', 'भाषा'],
+];
+const DLX = [ // delovi teksta (sa datumom ili brojem iza)
+  [/^Nalog (.+)$/, 'Order $1', 'ऑर्डर $1'],
+  [/^CMR · strana (\d+)$/, 'CMR · page $1', 'CMR · पेज $1'],
+  [/^CMR · (\d+) strane?$/, 'CMR · $1 page(s)', 'CMR · $1 पेज'],
+  [/^Poslato: /, 'Sent: ', 'भेजा गया: '],
+  [/Prihvaćen (?=\d)/g, 'Accepted ', 'स्वीकार किया '],
+  [/Utovareno (?=\d)/g, 'Loaded ', 'लोड हुआ '],
+];
+const DLMAP = {en: new Map(DL.map(r => [r[0], r[1]])), hi: new Map(DL.map(r => [r[0], r[2]]))};
+function dTr(txt) {
+  if (dLang === 'sr' || !txt || !txt.trim()) return txt;
+  const m = DLMAP[dLang]; if (!m) return txt;
+  const lead = txt.match(/^[\s\p{Extended_Pictographic}️‍]*/u)[0], trail = txt.match(/\s*$/)[0], core = txt.slice(lead.length, txt.length - trail.length);
+  if (m.has(core)) return lead + m.get(core) + trail;
+  let out = core, hit = false;
+  for (const [re, en, hi] of DLX) { if (re.test(out)) { re.lastIndex = 0; out = out.replace(re, dLang === 'hi' ? hi : en); hit = true; } re.lastIndex = 0; }
+  return hit ? lead + out + trail : txt;
+}
+let dObs = null;
+function dTranslate(root = document.body) {
+  if (!driverMode || dLang === 'sr') return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) { if (n.parentElement?.closest('select,script,style,.ad')) continue; const t = dTr(n.nodeValue); if (t !== n.nodeValue) n.nodeValue = t; }
+}
+function dLangInit() {
+  document.documentElement.lang = dLang === 'sr' ? 'sr' : dLang;
+  if (dObs) dObs.disconnect();
+  if (dLang === 'sr') return;
+  dObs = new MutationObserver(ms => { for (const m of ms) { if (m.type === 'characterData') { const t = dTr(m.target.nodeValue); if (t !== m.target.nodeValue) m.target.nodeValue = t; } else m.addedNodes.forEach(n => n.nodeType === 3 ? (n.nodeValue = dTr(n.nodeValue)) : n.nodeType === 1 && dTranslate(n)); } });
+  dObs.observe(document.body, {childList: true, subtree: true, characterData: true});
+  dTranslate();
+}
+const dLangSel = () => `<label class="note" style="display:flex;gap:6px;align-items:center;margin:0">🌐<select id="dlang" style="width:auto;min-height:36px">${Object.entries(DLANGS).map(([k, v]) => `<option value="${k}" ${k === dLang ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`;
+
 /* ---------- driver app ---------- */
 const D = {role: null, drv: null, ready: 0, sent: {}, mail: ''};
 try { D.sent = JSON.parse(localStorage.getItem('pgSent') || '{}'); } catch (e) {}
 const markSent = k => { D.sent[k] = new Date().toISOString(); try { localStorage.setItem('pgSent', JSON.stringify(D.sent)); } catch (e) {} };
 async function bootDriver() {
   const sync = $('#sync');
+  dLangInit();
   if (!db || !myId) { $('#app').innerHTML = '<div class="empty">Prijavite se da biste videli svoje naloge.</div>'; return; }
   render();
   const t = setTimeout(() => { if (D.ready < 2) { D.ready = 9; render(); } }, 10000);
@@ -1215,11 +1320,11 @@ async function bootDriver() {
 }
 function viewDriver() {
   if (D.ready < 2) return '<div class="empty"><span class="spin"></span>Učitavanje…</div>';
-  if (!D.role) return D.sent.join ? `<div class="dcard"><h3>Prijava poslata</h3><p>Dispečer će vas povezati sa vozilom. Ova strana će se sama osvežiti.</p><button class="dbig" id="jre">Pošalji prijavu ponovo</button></div>` : `<div class="dcard"><h3>Prijava vozača</h3><p class="note">Upišite ime i prezime i pošaljite prijavu. Dispečer će vas povezati sa vašim vozilom.</p><div class="fg"><label class="f w">Ime i prezime<input id="jn" autocomplete="name"></label></div><div class="act"><button class="pri dbig" id="jgo">Pošalji prijavu</button></div></div>`;
+  if (!D.role) return `<div style="display:flex;justify-content:flex-end;margin-bottom:10px">${dLangSel()}</div>` + (D.sent.join ? `<div class="dcard"><h3>Prijava poslata</h3><p>Dispečer će vas povezati sa vozilom. Ova strana će se sama osvežiti.</p><button class="dbig" id="jre">Pošalji prijavu ponovo</button></div>` : `<div class="dcard"><h3>Prijava vozača</h3><p class="note">Upišite ime i prezime i pošaljite prijavu. Dispečer će vas povezati sa vašim vozilom.</p><div class="fg"><label class="f w">Ime i prezime<input id="jn" autocomplete="name"></label></div><div class="act"><button class="pri dbig" id="jgo">Pošalji prijavu</button></div></div>`);
   const d = D.drv || {trips: []};
   const trips = [...(d.trips || [])].sort((a, b) => (a.cmr - b.cmr) || (a.from.date || '').localeCompare(b.from.date || ''));
   const fuel = Object.entries(D.sent).filter(([k]) => k.startsWith('fuel:')).map(([, v]) => v).sort().reverse().slice(0, 3);
-  return `<div class="top"><h1 style="font-size:24px">${esc(d.plate || '')}<small class="note" style="display:block;margin:2px 0 0">${esc(D.role.name || d.name || '')}</small></h1></div>
+  return `<div class="top"><h1 style="font-size:24px">${esc(d.plate || '')}<small class="note" style="display:block;margin:2px 0 0">${esc(D.role.name || d.name || '')}</small></h1>${dLangSel()}</div>
   <div class="dcard"><button class="pri dbig" id="dfuel">⛽ Sipanje: slikaj račun i km</button>${fuel.length ? `<p class="note">Poslato: ${fuel.map(f => esc(fd(f.slice(0, 10)) + ' ' + f.slice(11, 16))).join(' · ')}</p>` : ''}</div>
   <h2>Moji nalozi</h2>${trips.length ? trips.map(t => { const sent = D.sent['cmr:' + t.id];
     // redosled: prihvati nalog → utovareno → tek onda slikaj CMR (status iz kancelarije ili sa ovog telefona)
@@ -1232,6 +1337,7 @@ function viewDriver() {
     ${t.cmr ? '' : !acc ? `<button class="pri dbig" data-dacc="${esc(t.id)}">✅ Prihvatam nalog</button>` : !ld ? `<button class="pri dbig" data-dload="${esc(t.id)}">📦 Utovareno</button>` : `<button class="${sent ? '' : 'pri'} dbig" data-dcmr="${esc(t.id)}">📄 ${sent ? 'Pošalji CMR ponovo' : 'Slikaj CMR'}</button>`}</div>`; }).join('') : '<div class="empty">Trenutno nemate dodeljenih naloga.</div>'}`;
 }
 function bindDriver() {
+  $('#dlang') && ($('#dlang').onchange = e => { dLang = e.target.value; try { localStorage.setItem('pgLang', dLang); } catch (_) {} if (dLang === 'sr') location.reload(); else { dLangInit(); render(); } });
   $('#dfuel') && ($('#dfuel').onclick = fuelFlow);
   $('#jre') && ($('#jre').onclick = () => { delete D.sent.join; render(); });
   $('#jgo') && ($('#jgo').onclick = async e => { const n = $('#jn').value.trim(); if (n.length < 3) return toast('Upišite ime i prezime.'); e.target.disabled = true; try { await db.doc('join/' + myId).set({name: n.slice(0, 80), email: user?.email || '', at: new Date().toISOString()}); markSent('join'); toast('Prijava poslata ✓'); render(); } catch (er) { toast('Prijava nije poslata, pokušajte ponovo.'); } e.target.disabled = false; });
