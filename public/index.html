@@ -209,6 +209,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:
       <a href="#lager" data-v="lager">Lager <span id="b-lager"></span></a>
       <a href="#leadovi" data-v="leadovi">Leadovi <span id="b-leadovi"></span></a>
       <a href="#messenger" data-v="messenger">Messenger (EN)</a>
+      <a href="#whatsapp" data-v="whatsapp">WhatsApp (EN)</a>
       <a href="#ponude" data-v="ponude">Ponude <span id="b-ponude"></span></a>
       <a href="#ocene" data-v="ocene">Ocene <span id="b-ocene"></span></a>
       <a href="#dokumenti" data-v="dokumenti">Računi i dobavnice</a>
@@ -544,6 +545,65 @@ async function mxSend(id){
 async function mxSync(){
   toast("Checking Messenger for new messages…");
   try{ const j = await fetch("/api/meta/sync",{method:"POST",credentials:"same-origin",headers:{"X-Gardex":"1"}}).then(r=>r.json()); toast(j.ok ? (j.added||j.updated ? `✓ ${j.added+j.updated} new message${j.added+j.updated===1?"":"s"}` : "No new messages") : "Not checked: "+(j.message||j.error||"error")); }catch(e){ toast("Server not reachable."); }
+}
+
+/* ---------- WhatsApp Inbox (English) — za Meta App Review (whatsapp_business_messaging + whatsapp_business_management) ---------- */
+let waLive = null, waTpl = null, waTplSel = "";
+function waLoad(force){
+  if(waLive===null || force){ waLive = {loading:true};
+    Promise.all([fetch("/api/wa/status",{credentials:"same-origin"}).then(r=>r.json()).catch(()=>({})), fetch("/api/wa/check",{credentials:"same-origin"}).then(r=>r.json()).catch(()=>({ok:false}))])
+      .then(([st,ck])=>{ waLive = {...st, check:ck}; if(view==="whatsapp") render(true); }); }
+  if(waTpl===null || force){ waTpl = {loading:true};
+    fetch("/api/wa/templates",{credentials:"same-origin"}).then(r=>r.json()).then(j=>{ waTpl = j; if(view==="whatsapp") render(true); }).catch(()=>{ waTpl={ok:false}; }); }
+}
+function vWhatsAppEN(){
+  waLoad(false);
+  const w = waLive||{}, ck = w.check||{}, ok = ck.ok;
+  const fmt = v => { const d = new Date(v); return isNaN(d) ? "" : d.toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}); };
+  const arch = S.msgs.filter(m=>m.platforma==="whatsapp"&&m.status==="zatvoreno").length;
+  const list = S.msgs.filter(m=>m.platforma==="whatsapp"&&m.status!=="zatvoreno").sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,30);
+  const left = m => { if(!m.poruka) return ""; const l = Math.floor(24*60 - mins(m.at)); return (m.status==="novo"||m.status==="greska") ? (l>0 ? `<span class="pill ${l<240?"bad":"warn"}">${Math.floor(l/60)} h ${l%60} min left to reply</span>` : `<span class="pill bad">24-hour window closed – template only</span>`) : ""; };
+  const tpls = (waTpl&&waTpl.templates)||[], approved = tpls.filter(t=>t.status==="APPROVED");
+  const sel = approved.find(t=>t.name===waTplSel) || approved[0];
+  const nParams = sel ? (String(sel.body).match(/\{\{\d+\}\}/g)||[]).length : 0;
+  let h = `<div class="head"><div><h1>WhatsApp Inbox</h1><p>Customer messages sent to our WhatsApp Business number. Our staff replies from here, and sends approved template messages (e.g. shipping updates) to customers who ordered from us.</p></div><div class="row"><button class="btn" data-act="waRefresh">↻ Refresh</button></div></div>`;
+  h += `<div class="panel" style="margin-bottom:16px;box-shadow:inset 4px 0 0 var(${ok?"--ok":"--warn"})"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
+    <div><div class="sub">Connected WhatsApp Business number (asset)</div><div style="font-size:18px;font-weight:700;margin-top:2px">🟢 ${esc(ck.name||w.name||"—")}</div><div class="sub">${esc(ck.number||w.number||"")} · Phone number ID ${esc(w.phoneId||"—")}</div></div>
+    <div><div class="sub">WhatsApp Business Account</div><div style="font-weight:600;margin-top:2px">WABA ID ${esc(w.wabaId||"—")}</div><div class="sub">Business: Gardex (RENE GROUP d.o.o.)</div></div>
+    <div><div class="sub">Meta app</div><div style="font-weight:600;margin-top:2px">${esc(MX_APP.name)}</div><div class="sub">App ID ${esc(w.appId||MX_APP.id)}</div></div>
+    <div><div class="sub">Connection</div><div style="margin-top:4px">${w.loading?'<span class="pill">Checking…</span>':ok?'<span class="pill ok">✓ Connected</span>':`<span class="pill bad">Not connected</span>`}</div><div class="sub">${ok?"Cloud API · server-to-server":esc(ck.error||"")}</div></div></div></div>`;
+  h += `<div class="panel" style="margin-bottom:16px"><h3 style="margin-top:0">Conversations</h3>${list.length?`<div class="tw"><table><thead><tr><th>Last message</th><th>Customer</th><th>Message</th><th>Status</th><th></th></tr></thead><tbody>${list.map(m=>`<tr><td class="m">${esc(fmt(m.at))}<div>${left(m)}</div></td><td>${esc(m.kupac||"—")}<div class="sub">${esc(String(m.kontakt||"").replace(/^WhatsApp /,""))}</div></td><td><div class="msg-txt">${esc(String(m.poruka||"").slice(0,260))}</div>${m.status==="greska"&&m.greska?`<div class="sub" style="color:var(--bad);margin-top:4px">${esc(m.greska)}</div>`:""}${m.odgovor&&m.status==="poslato"?`<div class="sub" style="margin-top:4px">↳ Sent: ${esc(String(m.odgovor).slice(0,140))}${m.waStatus?` · <b>${esc(m.waStatus)}</b>`:""}</div>`:""}</td><td>${pill(MX_ST,m.status)}</td><td><div class="row" style="flex-wrap:nowrap">${m.poruka?`<button class="btn s ${m.status==="novo"||m.status==="greska"?"p":""}" data-act="waReply" data-id="${esc(m.id)}">${m.status==="novo"||m.status==="greska"?"Reply":"View"}</button>`:""}<button class="btn s" data-act="mxArchive" data-id="${esc(m.id)}">Archive</button></div></td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No WhatsApp messages yet. Send a WhatsApp message to ${esc(ck.number||w.number||"our number")} – it appears here automatically.</div>`}${arch?`<p class="note">${arch} archived conversation${arch===1?"":"s"} hidden.</p>`:""}</div>`;
+  h += `<div class="panel"><h3 style="margin-top:0">Send a template message</h3><p class="sub" style="margin-top:0">Approved message templates of our WhatsApp Business Account, used for order and shipping updates to our customers (outside the 24-hour window).</p>
+    ${waTpl&&waTpl.loading?'<p class="sub">Loading templates…</p>':!tpls.length?`<p class="sub">${waTpl&&waTpl.ok===false?"Templates not loaded: "+esc(waTpl.message||""):"No templates yet."}</p>`:`
+    <div class="tw" style="margin-bottom:12px"><table><thead><tr><th>Template</th><th>Category</th><th>Language</th><th>Status</th><th>Text</th></tr></thead><tbody>${tpls.map(t=>`<tr><td><b>${esc(t.name)}</b></td><td class="sub">${esc(t.category||"")}</td><td class="sub">${esc(t.language||"")}</td><td>${t.status==="APPROVED"?'<span class="pill ok">Approved</span>':`<span class="pill warn">${esc(t.status||"")}</span>`}</td><td class="sub">${esc(String(t.body||"").slice(0,160))}</td></tr>`).join("")}</tbody></table></div>
+    ${sel?`<div class="fg"><label class="f">Template<select id="wt-n">${approved.map(t=>`<option value="${esc(t.name)}" ${t.name===sel.name?"selected":""}>${esc(t.name)} (${esc(t.language)})</option>`).join("")}</select></label><label class="f">Customer WhatsApp number<input id="wt-to" data-keep="0" placeholder="+386 70 123 456" inputmode="tel"></label>
+    ${Array.from({length:nParams},(_,i)=>`<label class="f">Variable {{${i+1}}}<input id="wt-p${i}" data-keep="0" placeholder="${i===0?"e.g. customer name":i===1?"e.g. order number":"value"}"></label>`).join("")}</div>
+    <div class="panel" style="background:var(--bg);margin-top:10px"><div class="sub">Preview</div><div class="msg-txt" id="wt-prev">${esc(sel.body)}</div></div>
+    <div class="acts"><button type="button" class="btn p" data-act="waTplSend" data-lang="${esc(sel.language)}">Send template ➤</button></div>`:'<p class="sub">No approved template yet.</p>'}`}</div>`;
+  return h;
+}
+function waReply(m){
+  if(!m) return; const canSend = m.status==="novo"||m.status==="greska";
+  modal(`<h2>Reply to ${esc(m.kupac||"customer")} · WhatsApp</h2><p class="sub">From: ${esc((waLive&&waLive.check&&waLive.check.number)||(waLive&&waLive.number)||"our WhatsApp Business number")}</p>
+  <div class="panel" style="background:var(--bg);margin-bottom:10px"><div class="sub">Customer message</div><div class="msg-txt">${esc(m.poruka)}</div></div>
+  ${m.odgovor&&!canSend?`<div class="panel" style="margin-bottom:10px"><div class="sub">Reply sent</div><div class="msg-txt">${esc(m.odgovor)}</div></div>`:""}
+  ${canSend?`<label class="f">Your reply <span class="sub">(review and edit before sending)</span><textarea id="wa-t" data-keep="0" style="min-height:160px" placeholder="Type your reply to the customer…">${esc(m.odgovor||m.predlog||"")}</textarea></label><p class="sub" id="wa-st"></p>
+  <div class="acts"><button type="button" class="btn" data-act="close">Cancel</button><button type="button" class="btn p" data-act="waSend" data-id="${esc(m.id)}">Send reply ➤</button></div>`:`<div class="acts"><button type="button" class="btn" data-act="close">Close</button></div>`}`);
+}
+async function waPost(url, body){ const r = await fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Gardex":"1"},body:JSON.stringify(body)}); const j = await r.json().catch(()=>({})); if(!r.ok||!j.ok) throw new Error(j.message||j.error||("HTTP "+r.status)); return j; }
+async function waSend(id){
+  const t = val("wa-t").trim(), st = $("#wa-st"), b = document.querySelector('[data-act="waSend"]'); if(!t){ toast("The reply is empty."); return; }
+  if(b) b.disabled = true; if(st) st.textContent = "Sending to WhatsApp…";
+  try{ await waPost("/api/wa/reply",{id,text:t}); closeModal(); toast("✓ Reply sent – delivered to the customer in WhatsApp"); }
+  catch(e){ if(st) st.textContent = "Not sent: "+e.message; if(b) b.disabled = false; }
+}
+async function waTplSend(lang){
+  const name = val("wt-n"), to = val("wt-to").trim(); if(!to){ toast("Enter the customer's WhatsApp number."); return; }
+  const params = [...document.querySelectorAll('[id^="wt-p"]')].map(x=>x.value.trim());
+  if(params.some(x=>!x)){ toast("Fill in all variables."); return; }
+  const b = document.querySelector('[data-act="waTplSend"]'); if(b) b.disabled = true;
+  try{ await waPost("/api/wa/template-send",{to,name,language:lang,params}); toast("✓ Template message sent"); }
+  catch(e){ toast("Not sent: "+e.message); } if(b) b.disabled = false;
 }
 
 let fMx = {god:String(new Date().getFullYear()), vrsta:""};
@@ -1367,11 +1427,11 @@ async function aiExec(a){
 }
 
 /* ---------- render ---------- */
-const VIEWS = {messenger:vMessengerEN, ponude:vPonude, ocene:vOcene, pregled:vPregled, prodaja:vProdaja, lager:vLager, leadovi:vLeadovi, dokumenti:vDokumenti, reklame:vReklame, oglasi:vOglasi, pozivi:vPozivi, podesavanja:vPodesavanja};
+const VIEWS = {messenger:vMessengerEN, whatsapp:vWhatsAppEN, ponude:vPonude, ocene:vOcene, pregled:vPregled, prodaja:vProdaja, lager:vLager, leadovi:vLeadovi, dokumenti:vDokumenti, reklame:vReklame, oglasi:vOglasi, pozivi:vPozivi, podesavanja:vPodesavanja};
 // na stranici Messenger (EN) ceo ekran je na engleskom (Meta App Review traži engleski UI)
-const NAV_EN = {pregled:"Overview", prodaja:"Sales", lager:"Stock", leadovi:"Leads", messenger:"Messenger Inbox", ponude:"Quotes", ocene:"Reviews", dokumenti:"Invoices", pozivi:"Calls", oglasi:"Listings", reklame:"Ads", podesavanja:"Settings"};
+const NAV_EN = {pregled:"Overview", prodaja:"Sales", lager:"Stock", leadovi:"Leads", messenger:"Messenger Inbox", whatsapp:"WhatsApp Inbox", ponude:"Quotes", ocene:"Reviews", dokumenti:"Invoices", pozivi:"Calls", oglasi:"Listings", reklame:"Ads", podesavanja:"Settings"};
 function navLang(){
-  const en = view==="messenger";
+  const en = view==="messenger" || view==="whatsapp";
   document.querySelectorAll("#nav a[data-v]").forEach(a=>{ const t=[...a.childNodes].find(n=>n.nodeType===3); if(!t) return; if(!a.dataset.sr) a.dataset.sr=t.nodeValue; t.nodeValue = en ? (NAV_EN[a.dataset.v]||a.dataset.sr)+" " : a.dataset.sr; });
   const b=document.querySelector(".brand small"); if(b){ if(!b.dataset.sr) b.dataset.sr=b.textContent; b.textContent = en ? "Control center" : b.dataset.sr; }
   const fab=document.getElementById("ai-fab"); if(fab) fab.style.visibility = en ? "hidden" : "";
@@ -1640,6 +1700,10 @@ document.addEventListener("click", async e => {
   else if(a==="mxReply"){ mxReply(S.msgs.find(x=>x.id===id)); }
   else if(a==="mxSend"){ mxSend(id); }
   else if(a==="mxSync"){ mxSync(); }
+  else if(a==="waReply"){ waReply(S.msgs.find(x=>x.id===id)); }
+  else if(a==="waSend"){ waSend(id); }
+  else if(a==="waTplSend"){ waTplSend(b.dataset.lang); }
+  else if(a==="waRefresh"){ waLoad(true); render(true); }
   else if(a==="mxArchive"){ await save(()=>db.doc("msgs/"+id).update({status:"zatvoreno", arhiviranoAt:nowIso()}),"Archived"); }
   else if(a==="msgCopyOpen"){ const t=val("mr-t"); const m=S.msgs.find(x=>x.id===id); try{ await navigator.clipboard.writeText(t); toast("Odgovor kopiran, nalepi ga u inbox"); }catch(_){ toast("Kopiraj tekst ručno"); } window.open(platf(m&&m.platforma).url, "_blank", "noopener"); }
   else if(a==="msgLead"){ const m=S.msgs.find(x=>x.id===id); if(m){ const l=S.listings.find(x=>x.id===m.listingId); save(async()=>{ const r=await db.collection("leads").add({ime:m.kupac||"Kupac sa "+platf(m.platforma).naziv, kontakt:m.kontakt||platf(m.platforma).naziv, izvor:"Oglasi (marketplace)", proizvod:l?prodName(l.productId):"", poruka:"["+platf(m.platforma).naziv+"] "+m.poruka, status:m.status==="odgovoreno"?"odgovoreno":"novo", createdAt:m.at||nowIso(), odgovorenoAt:m.status==="odgovoreno"?(m.odgovorenoAt||nowIso()):"", izmenjeno:nowIso()}); await db.doc("msgs/"+id).update({status:"lead", leadId:r.id}); }, "Prebačeno u leadove"); } }
@@ -1691,7 +1755,10 @@ document.addEventListener("click", async e => {
   else if(a==="delCall") twice(b, "c"+id, async()=>{ if(await save(()=>db.doc("calls/"+id).delete(),"Poziv obrisan")) closeModal(); });
   else if(a==="delProd") twice(b, "p"+id, async()=>{ if(await save(()=>db.doc("products/"+id).delete(),"Proizvod obrisan")) closeModal(); });
 });
+// WhatsApp (EN): izbor šablona i pregled teksta sa upisanim promenljivama
+document.addEventListener("input", e => { if(!/^wt-p\d+$/.test(e.target.id||"")) return; const t=((waTpl&&waTpl.templates)||[]).find(x=>x.name===val("wt-n")); const pv=$("#wt-prev"); if(t&&pv) pv.textContent = String(t.body).replace(/\{\{(\d+)\}\}/g,(m0,n)=>{ const el=document.getElementById("wt-p"+(n-1)); return el&&el.value.trim()?el.value.trim():m0; }); });
 document.addEventListener("change", async e => {
+  if(e.target.id==="wt-n"){ waTplSel = e.target.value; render(true); return; }
   const t = e.target;
   if(t.id==="f-ost"){ fOrd.status=t.value; render(true); }
   else if(t.id==="f-ls"){ fLead.status=t.value; render(true); }

@@ -297,6 +297,34 @@ async function route(req, res) {
       return send(res, 200, { ok: true, id });
     } catch (e) { return send(res, 200, { ok: false, message: e.message }); }
   }
+  // WhatsApp (EN) stranica: provera veze, šabloni, odgovor na poruku kupca (odmah), slanje šablona
+  if (p === "/api/wa/check" && m === "GET") return send(res, 200, await wa.check());
+  if (p === "/api/wa/templates" && m === "GET") { try { return send(res, 200, { ok: true, templates: await wa.templates() }); } catch (e) { return send(res, 200, { ok: false, message: e.message }); } }
+  if (p === "/api/wa/reply" && m === "POST") {
+    if (!Auth.canDoc(user, "msgs", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+    let b; try { b = await readBody(req, 64 * 1024); } catch (e) { return storeErr(res, e); }
+    const doc = store.get("msgs", String(b.id || "")), text = String(b.text || "").trim();
+    if (!doc || doc.data.platforma !== "whatsapp" || !doc.data.waId) return fail(res, 400, "invalid_argument", "Not a WhatsApp message");
+    if (!text) return fail(res, 400, "invalid_argument", "The reply is empty");
+    try {
+      const id = await wa.sendText(doc.data.waId, text);
+      store.write([{ op: "merge", path: "msgs/" + doc.id, data: { status: "poslato", odgovor: text, poslatoAt: new Date().toISOString(), waMsgId: id, greska: "", izvor: "dashboard" } }], user.email);
+      return send(res, 200, { ok: true, id });
+    } catch (e) {
+      store.write([{ op: "merge", path: "msgs/" + doc.id, data: { status: "greska", greska: e.message, odgovor: text } }], user.email);
+      return send(res, 200, { ok: false, message: e.message });
+    }
+  }
+  if (p === "/api/wa/template-send" && m === "POST") {
+    if (!Auth.canDoc(user, "msgs", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+    let b; try { b = await readBody(req, 64 * 1024); } catch (e) { return storeErr(res, e); }
+    const to = String(b.to || "").replace(/\D/g, ""); if (!to || !b.name) return fail(res, 400, "invalid_argument", "Number and template are required");
+    try {
+      const id = await wa.sendTemplate(to, String(b.name), String(b.language || "en"), Array.isArray(b.params) ? b.params : []);
+      store.write([{ op: "add", path: "msgs", data: { at: new Date().toISOString(), platforma: "whatsapp", kupac: "+" + to, kontakt: "WhatsApp +" + to, waId: to, poruka: "", odgovor: "[template " + b.name + "] " + (Array.isArray(b.params) ? b.params.join(" · ") : ""), status: "poslato", poslatoAt: new Date().toISOString(), waMsgId: id, izvor: "dashboard" } }], user.email);
+      return send(res, 200, { ok: true, id });
+    } catch (e) { return send(res, 200, { ok: false, message: e.message }); }
+  }
   if (p === "/api/wa/signup" && m === "POST") {
     if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
     let b; try { b = await readBody(req, 64 * 1024); } catch (e) { return storeErr(res, e); }

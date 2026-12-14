@@ -94,6 +94,25 @@ function createWhatsApp({ store, dataDir }) {
     return j.messages?.[0]?.id || "";
   }
 
+  // šabloni (message templates) našeg WABA i slanje šablona (whatsapp_business_management + messaging)
+  async function templates() {
+    const s = read(); if (!s.wabaId) return [];
+    const j = await graph("GET", s.wabaId + "/message_templates?fields=name,language,status,category,components&limit=50");
+    return (j.data || []).map(t => ({ name: t.name, language: t.language, status: t.status, category: t.category, body: (t.components || []).find(c => c.type === "BODY")?.text || "", header: (t.components || []).find(c => c.type === "HEADER")?.text || "" }));
+  }
+  async function sendTemplate(to, name, language, params) {
+    const s = read();
+    const comps = (params || []).length ? [{ type: "body", parameters: params.map(v => ({ type: "text", text: String(v).slice(0, 1000) })) }] : [];
+    const j = await graph("POST", s.phoneId + "/messages", { messaging_product: "whatsapp", to: String(to).replace(/\D/g, ""), type: "template", template: { name, language: { code: language || "en" }, ...(comps.length ? { components: comps } : {}) } });
+    return j.messages?.[0]?.id || "";
+  }
+  // provera da token još važi (test token traje 24 h)
+  async function check() {
+    const s = read(); if (!s.token || !s.phoneId) return { ok: false, error: "not connected" };
+    try { const i = await graph("GET", s.phoneId + "?fields=display_phone_number,verified_name,quality_rating"); return { ok: true, number: i.display_phone_number || s.number, name: i.verified_name || s.name, quality: i.quality_rating || "" }; }
+    catch (e) { return { ok: false, error: e.message.replace(/^WhatsApp: /, "") }; }
+  }
+
   // odobreni odgovori (status "odobreno") se šalju odmah
   let busy = false;
   async function flush() {
@@ -113,7 +132,7 @@ function createWhatsApp({ store, dataDir }) {
     } finally { busy = false; }
   }
 
-  return { configured, connected, status: () => { const s = read(); return { configured: configured(), connected: connected(), number: s.number || "", name: s.name || "", appId: E.WA_APP_ID || "", configId: E.WA_CONFIG_ID || "" }; }, finishSignup, verifySig, onWebhook, flush, sendText, disconnect: () => { try { fs.unlinkSync(file); } catch (_) {} } };
+  return { configured, connected, status: () => { const s = read(); return { configured: configured(), connected: connected(), number: s.number || "", name: s.name || "", wabaId: s.wabaId || "", phoneId: s.phoneId || "", appId: E.WA_APP_ID || "", configId: E.WA_CONFIG_ID || "" }; }, finishSignup, verifySig, onWebhook, flush, sendText, templates, sendTemplate, check, disconnect: () => { try { fs.unlinkSync(file); } catch (_) {} } };
 }
 
 module.exports = { createWhatsApp };
