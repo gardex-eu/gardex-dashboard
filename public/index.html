@@ -1368,6 +1368,16 @@ async function aiExec(a){
 
 /* ---------- render ---------- */
 const VIEWS = {messenger:vMessengerEN, ponude:vPonude, ocene:vOcene, pregled:vPregled, prodaja:vProdaja, lager:vLager, leadovi:vLeadovi, dokumenti:vDokumenti, reklame:vReklame, oglasi:vOglasi, pozivi:vPozivi, podesavanja:vPodesavanja};
+// na stranici Messenger (EN) ceo ekran je na engleskom (Meta App Review traži engleski UI)
+const NAV_EN = {pregled:"Overview", prodaja:"Sales", lager:"Stock", leadovi:"Leads", messenger:"Messenger Inbox", ponude:"Quotes", ocene:"Reviews", dokumenti:"Invoices", pozivi:"Calls", oglasi:"Listings", reklame:"Ads", podesavanja:"Settings"};
+function navLang(){
+  const en = view==="messenger";
+  document.querySelectorAll("#nav a[data-v]").forEach(a=>{ const t=[...a.childNodes].find(n=>n.nodeType===3); if(!t) return; if(!a.dataset.sr) a.dataset.sr=t.nodeValue; t.nodeValue = en ? (NAV_EN[a.dataset.v]||a.dataset.sr)+" " : a.dataset.sr; });
+  const b=document.querySelector(".brand small"); if(b){ if(!b.dataset.sr) b.dataset.sr=b.textContent; b.textContent = en ? "Control center" : b.dataset.sr; }
+  const fab=document.getElementById("ai-fab"); if(fab) fab.style.visibility = en ? "hidden" : "";
+  const lt=document.getElementById("livetxt"); if(lt && en && /Uživo/.test(lt.textContent)) lt.textContent="Live · synced";
+  document.documentElement.lang = en ? "en" : "sr";
+}
 function render(force){
   if(view==="podesavanja" && !force && document.getElementById("frm-firma")) { badges(); return; }
   const main = $("#main"); const ae = document.activeElement; const keep = ae && ae.id && main.contains(ae) ? {id:ae.id, s:ae.selectionStart} : null;
@@ -1375,6 +1385,7 @@ function render(force){
   main.innerHTML = (canWrite?"":`<div class="banner">Imaš samo pregled. Izmene može da pravi vlasnik ili urednik.</div>`) + VIEWS[view]();
   Object.entries(vals).forEach(([id,v])=>{ const el=document.getElementById(id); if(el && el.dataset.keep!=="0" && el.value!==v) el.value=v; });
   if(keep){ const el = document.getElementById(keep.id); if(el){ el.focus(); try{ if(keep.s!=null) el.setSelectionRange(keep.s,keep.s); }catch(_){} } }
+  navLang();
   if(view==="pregled") barChart($("#ch-rev"), dayRows(revenueOn), "var(--accent)", rsd);
   if(view==="reklame") barChart($("#ch-ads"), dayRows(adsOn), "var(--warn)", rsd);
   if(view==="podesavanja"){ gmPanel(); waPanel(); }
