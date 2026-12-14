@@ -374,6 +374,64 @@ async function route(req, res) {
       return send(res, 200, { ok: true, id, manual: !agentAi.configured() });
     } catch (e) { return storeErr(res, e); }
   }
+  // Messenger: odgovor kupcu se šalje odmah iz dashboarda (Page token naše stranice, server-to-server, preko Gardex MCP)
+  if (m === "GET" && p === "/api/meta/page") {
+    try {
+      const r = await mcp.callTool("facebook_pages_get_page", {});
+      const t = (r?.content || []).filter(c => c.type === "text").map(c => c.text).join("");
+      let j = {}; try { j = JSON.parse(t); } catch (_) {}
+      return send(res, 200, { ok: !r?.isError, id: j.id || "", name: j.name || "", link: j.link || "" });
+    } catch (e) { return send(res, 200, { ok: false, error: e.message }); }
+  }
+  // povuci nove Messenger poruke odmah (inače ih inbox agent donosi jednom na sat)
+  if (m === "POST" && p === "/api/meta/sync") {
+    if (!Auth.can(user.perms, "msgs", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
+    const PAGE = "1475814415611506";
+    const tj = r => { if (r?.isError) throw new Error((r.content || []).map(c => c.text).join(" ").slice(0, 300)); const t = (r?.content || []).filter(c => c.type === "text").map(c => c.text).join(""); try { return JSON.parse(t); } catch (_) { return {}; } };
+    try {
+      const conv = tj(await mcp.callTool("facebook_pages_list_conversations", { limit: 15 })).data || [];
+      let added = 0, updated = 0;
+      for (const c of conv) {
+        if (Date.now() - Date.parse(c.updated_time) > 24 * 36e5) continue;
+        const who = (c.participants?.data || []).find(x => x.id !== PAGE); if (!who) continue;
+        const msgs = tj(await mcp.callTool("facebook_pages_list_messages", { conversation_id: c.id, limit: 10 })).data || [];
+        const firstPage = msgs.findIndex(x => x.from?.id === PAGE);
+        const fromCust = (firstPage === -1 ? msgs : msgs.slice(0, firstPage)).filter(x => x.from?.id === who.id);
+        if (!fromCust.length) continue; // poslednja reč je naša
+        const at = fromCust[0].created_time.replace("+0000", "Z"), text = fromCust.map(x => x.message || "").reverse().filter(Boolean).join("\n");
+        const id = "fb_" + who.id, cur = store.get("msgs", id);
+        if (cur && cur.data.at >= at && ["novo", "greska", "odobreno"].includes(cur.data.status)) continue;
+        if (cur && cur.data.at >= at) continue;
+        store.write([{ op: cur ? "merge" : "set", path: "msgs/" + id, data: { at, extId: c.id, kupac: who.name || "", kontakt: "Messenger", platforma: "messenger", poruka: text, recipientId: who.id, leadId: id, status: "novo", greska: "", izvor: "dashboard", ...(cur ? { predlog: "", odgovor: "" } : {}) } }], user.email);
+        cur ? updated++ : added++;
+      }
+      return send(res, 200, { ok: true, added, updated });
+    } catch (e) { return send(res, 200, { ok: false, message: e.message }); }
+  }
+  if (m === "POST" && p === "/api/meta/send") {
+    const b = await readBody(req, 20000);
+    if (!Auth.can(user.perms, "msgs", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo slanja odgovora");
+    const doc = store.get("msgs", String(b.id || ""));
+    if (!doc) return fail(res, 404, "not_found", "Poruka ne postoji");
+    const msg = doc.data, text = String(b.text || "").trim().slice(0, 2000);
+    if (msg.platforma !== "messenger" || !msg.recipientId) return fail(res, 400, "invalid_argument", "Direktno slanje radi samo za Messenger poruke");
+    if (!text) return fail(res, 400, "invalid_argument", "Odgovor je prazan");
+    if (Date.now() - Date.parse(msg.at) > 24 * 36e5) return fail(res, 400, "invalid_argument", "Prošlo je 24 h od poruke kupca – Meta više ne dozvoljava odgovor iz aplikacije");
+    let r, err = "";
+    try {
+      r = await mcp.callTool("facebook_pages_send_message", { recipient_id: msg.recipientId, text, messaging_type: "RESPONSE" });
+      if (r?.isError) err = (r.content || []).filter(c => c.type === "text").map(c => c.text).join(" ");
+    } catch (e) { err = e.message; }
+    if (err) {
+      let meta = err; try { const j = JSON.parse(err); meta = j.responseBody?.error?.message || j.error || err; } catch (_) {}
+      store.write([{ op: "merge", path: "msgs/" + doc.id, data: { status: "greska", greska: "Meta: " + String(meta).slice(0, 300), odgovor: text } }], user.email);
+      return fail(res, 502, "tool_error", String(meta).slice(0, 300));
+    }
+    const t = (r?.content || []).filter(c => c.type === "text").map(c => c.text).join(""); let j = {}; try { j = JSON.parse(t); } catch (_) {}
+    store.write([{ op: "merge", path: "msgs/" + doc.id, data: { status: "poslato", odgovor: text, poslatoAt: new Date().toISOString(), greska: "", izvor: "dashboard", metaMsgId: j.message_id || "" } }], user.email);
+    store.db.prepare("INSERT INTO audit (at,who,op,path) VALUES (?,?,?,?)").run(new Date().toISOString(), user.email, "meta-send", "msgs/" + doc.id);
+    return send(res, 200, { ok: true, message_id: j.message_id || "" });
+  }
   if (m === "POST" && p === "/api/mcp/call") {
     const b = await readBody(req, 100000);
     if (!MCP_TOOLS.includes(b.tool)) return fail(res, 403, "permission_denied", "Alat nije dozvoljen iz dashboarda: " + b.tool);

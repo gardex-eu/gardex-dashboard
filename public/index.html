@@ -208,6 +208,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:
       <a href="#prodaja" data-v="prodaja">Prodaja <span id="b-prodaja"></span></a>
       <a href="#lager" data-v="lager">Lager <span id="b-lager"></span></a>
       <a href="#leadovi" data-v="leadovi">Leadovi <span id="b-leadovi"></span></a>
+      <a href="#messenger" data-v="messenger">Messenger (EN)</a>
       <a href="#ponude" data-v="ponude">Ponude <span id="b-ponude"></span></a>
       <a href="#ocene" data-v="ocene">Ocene <span id="b-ocene"></span></a>
       <a href="#dokumenti" data-v="dokumenti">Računi i dobavnice</a>
@@ -497,6 +498,50 @@ function inboxPanel(){
     <td><div class="row">${m.status==="novo"||m.status==="greska"?`<button class="btn s p" data-act="msgReply" data-id="${esc(m.id)}">Odgovor</button>`:m.status==="odobreno"?`<button class="btn s" data-act="msgUnapprove" data-id="${esc(m.id)}">Povuci</button>`:`<button class="btn s" data-act="msgReply" data-id="${esc(m.id)}">Pogledaj</button>`}</div></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">Još nema poruka. Agent svakog sata čita Messenger (Gardex Company), Instagram (@gardex.eu) i email gardex@rene-group.com, upisuje nove upite kao leadove i priprema odgovore.</div>`;
   h += `<p class="note">„Odobri slanje” šalje odgovor pri sledećem pokretanju agenta (najkasnije za sat). Email odgovori idu odmah iz gardex@rene-group.com, u isti thread. Za Messenger i Instagram, dok Meta ne odobri aplikaciju (App Review), slanje kupcima ne prolazi: tada koristi „Kopiraj i otvori inbox”.</p></div>`;
   return h;
+}
+
+
+/* ---------- Messenger Inbox (English) — za Meta App Review snimak i rad sa Messenger porukama ----------
+   Poruke sa stranice Gardex Company; odgovor se šalje odmah iz dashboarda (/api/meta/send, Page token, server-to-server) */
+const MX_PAGE = {id:"1475814415611506", name:"Gardex Company"}, MX_APP = {id:"2526537577834795", name:"Gardex Inbox"};
+let mxPageLive = null;
+const MX_ST = {novo:["Waiting for reply","bad"], odobreno:["Approved","warn"], poslato:["Sent","ok"], odgovoreno:["Answered","ok"], greska:["Not sent","bad"], lead:["Moved to leads","acc"], zatvoreno:["Closed",""]};
+function vMessengerEN(){
+  if(mxPageLive===null){ mxPageLive = {loading:true}; fetch("/api/meta/page",{credentials:"same-origin"}).then(r=>r.json()).then(j=>{ mxPageLive=j; if(view==="messenger") render(true); }).catch(()=>{ mxPageLive={ok:false}; }); }
+  const list = S.msgs.filter(m=>m.platforma==="messenger").sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,30);
+  const fmt = v => { const d = new Date(v); return isNaN(d) ? "" : d.toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}); };
+  const left = m => { const l = Math.floor(24*60 - mins(m.at)); return (m.status==="novo"||m.status==="greska") ? (l>0 ? `<span class="pill ${l<240?"bad":"warn"}">${Math.floor(l/60)} h ${l%60} min left to reply</span>` : `<span class="pill bad">24-hour window closed</span>`) : ""; };
+  const pg = mxPageLive||{}, ok = pg.ok && pg.id;
+  let h = `<div class="head"><div><h1>Messenger Inbox</h1><p>Customer messages sent to our Facebook Page. Our staff reads each message here and sends the reply directly to the customer in Messenger.</p></div><div class="row"><button class="btn" data-act="mxSync">↻ Check for new messages</button></div></div>`;
+  h += `<div class="panel" style="margin-bottom:16px;box-shadow:inset 4px 0 0 var(${ok?"--ok":"--warn"})"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
+    <div><div class="sub">Connected Facebook Page (asset)</div><div style="font-size:18px;font-weight:700;margin-top:2px">📘 ${esc(pg.name||MX_PAGE.name)}</div><div class="sub">Page ID ${esc(pg.id||MX_PAGE.id)}</div></div>
+    <div><div class="sub">Meta app</div><div style="font-weight:600;margin-top:2px">${esc(MX_APP.name)}</div><div class="sub">App ID ${esc(MX_APP.id)}</div></div>
+    <div><div class="sub">Connection</div><div style="margin-top:4px">${pg.loading?'<span class="pill">Checking…</span>':ok?'<span class="pill ok">✓ Connected</span>':'<span class="pill bad">Not connected</span>'}</div><div class="sub">Page access token of our own Page · server-to-server</div></div></div></div>`;
+  h += `<div class="panel">${list.length?`<div class="tw"><table><thead><tr><th>Last message</th><th>Customer</th><th>Message</th><th>Status</th><th></th></tr></thead><tbody>${list.map(m=>`<tr><td class="m">${esc(fmt(m.at))}<div>${left(m)}</div></td><td>${esc(m.kupac||"—")}<div class="sub">Messenger</div></td><td><div class="msg-txt">${esc(String(m.poruka||"").slice(0,260))}</div>${m.status==="greska"&&m.greska?`<div class="sub" style="color:var(--bad);margin-top:4px">${esc(m.greska)}</div>`:""}${m.status==="poslato"&&m.odgovor?`<div class="sub" style="margin-top:4px">↳ Reply sent: ${esc(String(m.odgovor).slice(0,120))}</div>`:""}</td><td>${pill(MX_ST,m.status)}</td><td><button class="btn s ${m.status==="novo"||m.status==="greska"?"p":""}" data-act="mxReply" data-id="${esc(m.id)}">${m.status==="novo"||m.status==="greska"?"Reply":"View"}</button></td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No Messenger messages yet. Send a message to the Page ${esc(MX_PAGE.name)} and click “Check for new messages”.</div>`}
+  <p class="note">How it works: 1) a customer writes to our Page in Messenger · 2) the message appears here · 3) a staff member reviews or edits the reply and clicks “Send reply” · 4) the reply is delivered to the customer in Messenger, within Meta’s 24-hour response window. We never send promotional or unsolicited messages.</p></div>`;
+  return h;
+}
+function mxReply(m){
+  if(!m) return; const canSend = m.status==="novo"||m.status==="greska";
+  modal(`<h2>Reply to ${esc(m.kupac||"customer")} · Messenger</h2><p class="sub">From Page: ${esc(MX_PAGE.name)} (ID ${esc(MX_PAGE.id)})</p>
+  <div class="panel" style="background:var(--bg);margin-bottom:10px"><div class="sub">Customer message</div><div class="msg-txt">${esc(m.poruka)}</div></div>
+  ${m.odgovor&&!canSend?`<div class="panel" style="margin-bottom:10px"><div class="sub">Reply sent${m.poslatoAt?" · "+esc(new Date(m.poslatoAt).toLocaleString("en-GB")):""}</div><div class="msg-txt">${esc(m.odgovor)}</div></div>`:""}
+  ${canSend?`<label class="f">Your reply <span class="sub">(review and edit before sending)</span><textarea id="mx-t" data-keep="0" style="min-height:180px" placeholder="Type your reply to the customer…">${esc(m.odgovor||m.predlog||"")}</textarea></label><p class="sub" id="mx-st"></p>
+  <div class="acts"><button type="button" class="btn" data-act="close">Cancel</button><button type="button" class="btn p" data-act="mxSend" data-id="${esc(m.id)}">Send reply ➤</button></div>`:`<div class="acts"><button type="button" class="btn" data-act="close">Close</button></div>`}`);
+}
+async function mxSend(id){
+  const t = val("mx-t").trim(), st = $("#mx-st"), b = document.querySelector('[data-act="mxSend"]'); if(!t){ toast("The reply is empty."); return; }
+  if(b) b.disabled = true; if(st) st.textContent = "Sending to Messenger…";
+  try{
+    const r = await fetch("/api/meta/send",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Gardex":"1"},body:JSON.stringify({id,text:t})});
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok || !j.ok) throw new Error(j.message||j.error||("HTTP "+r.status));
+    closeModal(); toast("✓ Reply sent – delivered to the customer in Messenger");
+  }catch(e){ if(st) st.textContent = "Not sent: "+e.message; if(b) b.disabled = false; }
+}
+async function mxSync(){
+  toast("Checking Messenger for new messages…");
+  try{ const j = await fetch("/api/meta/sync",{method:"POST",credentials:"same-origin",headers:{"X-Gardex":"1"}}).then(r=>r.json()); toast(j.ok ? (j.added||j.updated ? `✓ ${j.added+j.updated} new message${j.added+j.updated===1?"":"s"}` : "No new messages") : "Not checked: "+(j.message||j.error||"error")); }catch(e){ toast("Server not reachable."); }
 }
 
 let fMx = {god:String(new Date().getFullYear()), vrsta:""};
@@ -1320,7 +1365,7 @@ async function aiExec(a){
 }
 
 /* ---------- render ---------- */
-const VIEWS = {ponude:vPonude, ocene:vOcene, pregled:vPregled, prodaja:vProdaja, lager:vLager, leadovi:vLeadovi, dokumenti:vDokumenti, reklame:vReklame, oglasi:vOglasi, pozivi:vPozivi, podesavanja:vPodesavanja};
+const VIEWS = {messenger:vMessengerEN, ponude:vPonude, ocene:vOcene, pregled:vPregled, prodaja:vProdaja, lager:vLager, leadovi:vLeadovi, dokumenti:vDokumenti, reklame:vReklame, oglasi:vOglasi, pozivi:vPozivi, podesavanja:vPodesavanja};
 function render(force){
   if(view==="podesavanja" && !force && document.getElementById("frm-firma")) { badges(); return; }
   const main = $("#main"); const ae = document.activeElement; const keep = ae && ae.id && main.contains(ae) ? {id:ae.id, s:ae.selectionStart} : null;
@@ -1579,6 +1624,9 @@ document.addEventListener("click", async e => {
   else if(a==="campBack") save(()=>db.doc("kampanje/"+id).update({status:"predlog", odobrenoAt:""}),"Povučeno");
   else if(a==="campPause") twice(b, "cp"+id, ()=>save(()=>db.doc("kampanje/"+id).update({status:"pauziraj"}),"Agent pauzira kampanju pri sledećoj proveri"));
   else if(a==="msgUnapprove"){ save(()=>db.doc("msgs/"+id).update({status:"novo", odobrenoAt:""}),"Slanje povučeno"); }
+  else if(a==="mxReply"){ mxReply(S.msgs.find(x=>x.id===id)); }
+  else if(a==="mxSend"){ mxSend(id); }
+  else if(a==="mxSync"){ mxSync(); }
   else if(a==="msgCopyOpen"){ const t=val("mr-t"); const m=S.msgs.find(x=>x.id===id); try{ await navigator.clipboard.writeText(t); toast("Odgovor kopiran, nalepi ga u inbox"); }catch(_){ toast("Kopiraj tekst ručno"); } window.open(platf(m&&m.platforma).url, "_blank", "noopener"); }
   else if(a==="msgLead"){ const m=S.msgs.find(x=>x.id===id); if(m){ const l=S.listings.find(x=>x.id===m.listingId); save(async()=>{ const r=await db.collection("leads").add({ime:m.kupac||"Kupac sa "+platf(m.platforma).naziv, kontakt:m.kontakt||platf(m.platforma).naziv, izvor:"Oglasi (marketplace)", proizvod:l?prodName(l.productId):"", poruka:"["+platf(m.platforma).naziv+"] "+m.poruka, status:m.status==="odgovoreno"?"odgovoreno":"novo", createdAt:m.at||nowIso(), odgovorenoAt:m.status==="odgovoreno"?(m.odgovorenoAt||nowIso()):"", izmenjeno:nowIso()}); await db.doc("msgs/"+id).update({status:"lead", leadId:r.id}); }, "Prebačeno u leadove"); } }
   else if(a==="todoDel") twice(b, "td"+id, ()=>save(()=>db.doc("todos/"+id).delete()));
