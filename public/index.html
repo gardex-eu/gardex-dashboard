@@ -579,7 +579,7 @@ function vWhatsAppEN(){
     ${sel?`<div class="fg"><label class="f">Template<select id="wt-n">${approved.map(t=>`<option value="${esc(t.name)}" ${t.name===sel.name?"selected":""}>${esc(t.name)} (${esc(t.language)})</option>`).join("")}</select></label><label class="f">Customer WhatsApp number<input id="wt-to" data-keep="0" placeholder="+386 70 123 456" inputmode="tel"></label>
     ${Array.from({length:nParams},(_,i)=>`<label class="f">Variable {{${i+1}}}<input id="wt-p${i}" data-keep="0" placeholder="${i===0?"e.g. customer name":i===1?"e.g. order number":"value"}"></label>`).join("")}</div>
     <div class="panel" style="background:var(--bg);margin-top:10px"><div class="sub">Preview</div><div class="msg-txt" id="wt-prev">${esc(sel.body)}</div></div>
-    <div class="acts"><button type="button" class="btn p" data-act="waTplSend" data-lang="${esc(sel.language)}">Send template ➤</button></div>`:'<p class="sub">No approved template yet.</p>'}`}</div>`;
+    <div class="acts"><button type="button" class="btn p" data-act="waTplSend" data-lang="${esc(sel.language)}">Send template ➤</button></div><p class="sub" id="wt-st" style="margin-top:6px"></p>`:'<p class="sub">No approved template yet.</p>'}`}</div>`;
   return h;
 }
 function waReply(m){
@@ -602,8 +602,9 @@ async function waTplSend(lang){
   const params = [...document.querySelectorAll('[id^="wt-p"]')].map(x=>x.value.trim());
   if(params.some(x=>!x)){ toast("Fill in all variables."); return; }
   const b = document.querySelector('[data-act="waTplSend"]'); if(b) b.disabled = true;
-  try{ await waPost("/api/wa/template-send",{to,name,language:lang,params}); toast("✓ Template message sent"); }
-  catch(e){ toast("Not sent: "+e.message); } if(b) b.disabled = false;
+  const st = $("#wt-st"); if(st){ st.style.color=""; st.textContent = "Sending template to WhatsApp…"; }
+  try{ await waPost("/api/wa/template-send",{to,name,language:lang,params}); toast("✓ Template message sent"); if(st) st.textContent = "✓ Template message sent to +"+to.replace(/\D/g,"")+" at "+new Date().toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}); }
+  catch(e){ toast("Not sent: "+e.message); if(st){ st.style.color="var(--bad,#b42318)"; st.textContent = "Not sent: "+e.message; } } if(b) b.disabled = false;
 }
 
 let fMx = {god:String(new Date().getFullYear()), vrsta:""};

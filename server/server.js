@@ -323,7 +323,7 @@ async function route(req, res) {
       const id = await wa.sendTemplate(to, String(b.name), String(b.language || "en"), Array.isArray(b.params) ? b.params : []);
       store.write([{ op: "add", path: "msgs", data: { at: new Date().toISOString(), platforma: "whatsapp", kupac: "+" + to, kontakt: "WhatsApp +" + to, waId: to, poruka: "", odgovor: "[template " + b.name + "] " + (Array.isArray(b.params) ? b.params.join(" · ") : ""), status: "poslato", poslatoAt: new Date().toISOString(), waMsgId: id, izvor: "dashboard" } }], user.email);
       return send(res, 200, { ok: true, id });
-    } catch (e) { return send(res, 200, { ok: false, message: e.message }); }
+    } catch (e) { console.error("[wa] template-send", to, b.name, e.message); return send(res, 200, { ok: false, message: e.message }); }
   }
   if (p === "/api/wa/signup" && m === "POST") {
     if (!user.perms.admin) return fail(res, 403, "permission_denied", "Samo administrator");
