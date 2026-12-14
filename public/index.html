@@ -599,7 +599,7 @@ async function waSend(id){
 }
 async function waTplSend(lang){
   const name = val("wt-n"), to = val("wt-to").trim(); if(!to){ toast("Enter the customer's WhatsApp number."); return; }
-  const params = [...document.querySelectorAll('[id^="wt-p"]')].map(x=>x.value.trim());
+  const params = [...document.querySelectorAll('input[id^="wt-p"]')].map(x=>x.value.trim());
   if(params.some(x=>!x)){ toast("Fill in all variables."); return; }
   const b = document.querySelector('[data-act="waTplSend"]'); if(b) b.disabled = true;
   const st = $("#wt-st"); if(st){ st.style.color=""; st.textContent = "Sending template to WhatsApp…"; }
