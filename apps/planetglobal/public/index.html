@@ -1956,7 +1956,8 @@ async function saveProf(d) {
 function invDraft(col, o) {
   const p = invProf(o.client?.name)?.inv || {};
   const m = o.client?.vat ? vatMode(o) : p.mode || vatMode(o), price = N(o.invoiceAmount) || N(o.price);
-  return {mode: m, net: price, dateIssued: today(), dateTrans: o.to?.date || o.from?.date || today(), payDays: N(p.payDays) || N(o.payDays) || 30, prof: p,
+  const dtOk = x => x && x <= today() && x >= addDays(today(), -90);
+  return {mode: m, net: price, dateIssued: today(), dateTrans: [o.to?.date, o.from?.date].find(dtOk) || today(), payDays: N(p.payDays) || N(o.payDays) || 30, prof: p,
     skonto: !!p.skPct, skPct: N(p.skPct) || '',
     line: `Prevoz / Transport ${o.from?.city || ''} → ${o.to?.city || ''}${o.orderNo ? ', vaš nalog / your order ' + o.orderNo : ''}${o.from?.date ? ', ' + fd(o.from.date) : ''}${col === 'trips' && vName(o.vehicleId)?.plate ? ', vozilo ' + vName(o.vehicleId).plate : ''}`};
 }
@@ -2039,6 +2040,9 @@ async function mxInvoice(col, id, d) {
   }
   st('Pravim račun…');
   const v = VAT[d.mode];
+  // Minimax broj računa (godinu) daje po datumu storitve: pogrešna godina = račun u numeraciji druge godine
+  if (!d.dateTrans || d.dateTrans.slice(0, 4) !== d.dateIssued.slice(0, 4) && d.dateTrans < addDays(d.dateIssued, -45) || d.dateTrans > d.dateIssued || d.dateTrans < addDays(d.dateIssued, -120))
+    throw {code: 'invalid_argument', message: `Datum opravljene storitve (${fd(d.dateTrans || '')}) ne odgovara datumu računa (${fd(d.dateIssued)}). Proverite godinu: Minimax po tom datumu određuje numeraciju računa.`};
   const inv = await mxCall('mx_create_invoice', {CustomerId: custId, DateIssued: d.dateIssued, DateTransaction: d.dateTrans, DateDue: addDays(d.dateIssued, d.payDays), Currency: 'EUR', VatRatePercent: v.rate, Rows: [{Name: d.line, Quantity: 1, Price: d.net, DiscountPercent: skP(d)}], Note: [v.note, skNote(d)].filter(Boolean).join('\n')}, true);
   const invId = deepFind(inv, ['IssuedInvoiceId', 'ID', 'id']), rowVer = deepFind(inv, ['RowVersion', 'rowVersion']);
   if (!invId) throw {code: 'tool_error', message: 'račun nije napravljen'};
