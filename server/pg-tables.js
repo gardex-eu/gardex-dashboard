@@ -121,7 +121,7 @@ function sheetLog(d, month) {
   d.jobs.forEach((j, i) => {
     const { due, st } = logStatus(j, d.today);
     const bg = st === "late" ? REDROW : st === "soon" ? YEL : i % 2 ? CREAM : null;
-    const inBg = st ? bg : INPUT, p = N(j.sellPrice) ? N(j.price) - N(j.sellPrice) : null;
+    const pen = N(j.carrierPenalty), inBg = st ? bg : INPUT, p = N(j.sellPrice) ? N(j.price) - (N(j.sellPrice) - pen) : null; // kazna prevozniku umanjuje trošak
     const o = st === "late" ? { b: 1, color: "7A0E07" } : {};
     rows.push({ cells: [
       { v: j.no || "", s: cellS(bg, { b: 1, ...o }) }, { v: j.orderDate || j.from?.date, date: true, s: { ...cellS(bg, { blue: !st, c: 1, ...o }), numFmt: "date" } },
@@ -134,7 +134,7 @@ function sheetLog(d, month) {
       { v: j.carrierDocsOk || "", date: true, s: { ...cellS(inBg, { blue: !st, c: 1, ...o }), numFmt: "date" } }, { v: due, date: true, s: { ...cellS(bg, { b: 1, c: 1, ...o }), numFmt: "date" } },
       st ? { v: j.carrierPaid ? "DA" : "NE", s: cellS(bg, { c: 1, ...o }) } : yn(!!j.carrierPaid)] });
     kg += N(j.weightKg); eur += N(j.price); sell += N(j.sellPrice); prof += p || 0; cut += N(j.cut);
-    if (!j.clientPaid) owed += N(j.price); if (!j.carrierPaid) weOwe += N(j.sellPrice);
+    if (!j.clientPaid) owed += N(j.price); if (!j.carrierPaid) weOwe += Math.max(0, N(j.sellPrice) - pen);
   });
   if (!d.jobs.length) rows.push({ cells: [{ v: "Nema poslova u ovom mesecu.", s: S.note }] });
   rows.push({ cells: [] });

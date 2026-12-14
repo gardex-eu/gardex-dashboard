@@ -4,6 +4,7 @@
 //  - Minimax (AnythingMCP): alati mx_* preko MCP-a
 // Ključevi i tokeni su samo na serveru, nikad u pregledaču.
 "use strict";
+const Pen = require("./pg-penalty.js");
 const crypto = require("node:crypto");
 const { McpClient } = require("./mcp-client");
 const { createMinimax } = require("./minimax");
@@ -440,7 +441,35 @@ function create({ store, auth, Auth, readBody, send, fail }) {
   }
 
   /* ---------------- raspored: dokumenti na 20 min, Excel svako veče posle 22h ---------------- */
+  /* kazna prevozniku: CMR + račun nisu stigli 24 h posle istovara → −30 € i CREDIT NOTE (PDF pored računa prevoznika) */
+  const penBusy = new Set();
+  async function docsPenalty(jIn) {
+    const j = jIn; if (!j || !j.trackToken || !(Number(j.sellPrice) > 0) || penBusy.has(j.id)) return false;
+    if ((j.penalties || []).some(x => x.type === "docs")) return false;
+    const dl = Pen.docsDeadline(j); if (!Number.isFinite(dl) || dl < Pen.START || Date.now() < dl) return false;
+    if (Pen.docsOkBy(j, dl)) return false;
+    penBusy.add(j.id);
+    try {
+      const cnNo = "CN-" + (j.no || j.id);
+      const pen = { type: "docs", amount: Pen.PENALTY, reason: "Missing status – CMR i račun nisu stigli u roku od " + Pen.DOCS_HOURS + " h posle istovara", at: new Date().toISOString(), deadline: new Date(dl).toISOString(), cnNo };
+      if (googleOn()) {
+        try {
+          const month = String(j.month || j.from?.date || new Date().toISOString()).slice(0, 7);
+          const folder = await ensurePath(["PLANET GLOBAL", "Logistika", month, safe(j.no || j.id), "Prevoznik - CMR i racun"]);
+          const f = await putFile(folder, safe(`CREDIT NOTE ${cnNo} -${Pen.PENALTY} EUR.pdf`), Pen.creditNotePdf(j, cnNo, dl), "application/pdf");
+          pen.cnUrl = f.url || ""; pen.folderUrl = "https://drive.google.com/drive/folders/" + folder;
+        } catch (e) { pen.cnError = String(e.message || e).slice(0, 200); }
+      }
+      store.write([{ op: "merge", path: "jobs/" + j.id, data: { penalties: [...(j.penalties || []), pen], carrierPenalty: (Number(j.carrierPenalty) || 0) + Pen.PENALTY } }], "sistem: kazna prevozniku");
+      console.log("Kazna prevozniku:", j.no, "-" + Pen.PENALTY + " €", pen.cnUrl ? "CN ok" : "CN nije sačuvan");
+      return true;
+    } finally { penBusy.delete(j.id); }
+  }
+  async function penaltySweep() {
+    for (const d of store.list("jobs", { limit: 5000 }).docs) { try { await docsPenalty({ ...d.data, id: d.id }); } catch (e) { console.error("kazna", d.id, e.message); } }
+  }
   async function tick() {
+    try { await penaltySweep(); } catch (e) { console.error("Kazne prevoznicima:", e.message); }
     try { if (googleOn() && slotOn("2")) await invoiceSync(); } catch (e) { console.error("Invoice sync:", e.message); }
     try {
       const today = ljDate();
@@ -584,7 +613,8 @@ function create({ store, auth, Auth, readBody, send, fail }) {
     return { no: j.no || "", ref: j.no || "", carrier: j.carrier?.name || "", truck: j.carrier?.truck || "",
       from: { city: cityOf(j.from), date: j.from?.date || "", time: j.from?.time || "" }, to: { city: cityOf(j.to), date: j.to?.date || "", time: j.to?.time || "" },
       goods: hideClientText(j, j.sellGoods || j.goods || ""), loadedAt: t.loadedAt || "", deliveredAt: t.deliveredAt || "",
-      cmr: (t.cmr || []).map(f => ({ name: f.name, at: f.at })), invoice: (t.invoice || []).map(f => ({ name: f.name, at: f.at })) };
+      cmr: (t.cmr || []).map(f => ({ name: f.name, at: f.at })), invoice: (t.invoice || []).map(f => ({ name: f.name, at: f.at })),
+      docsDeadline: Number.isFinite(Pen.docsDeadline(j)) ? new Date(Pen.docsDeadline(j)).toISOString() : "", penalties: (j.penalties || []).map(x => ({ amount: x.amount, cnNo: x.cnNo, type: x.type })) };
   }
   const ST_NEXT = { loaded: "utovareno", delivered: "istovareno" };
   function withStatus(j, s, note) { const log = [...(j.statusLog || []), { date: new Date().toISOString(), status: s, note: note || "", source: "prevoznik (link)" }].slice(-40); return { status: s, statusLog: log }; }
@@ -628,6 +658,7 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         const t0 = j.track || {};
         if ((t0.cmr || []).length + (t0.invoice || []).length >= 30) return fail(res, 400, "invalid_argument", "Too many files for this order.");
         if (!googleOn()) return fail(res, 503, "unavailable", "Upload is temporarily unavailable. Please send the documents to invoiceplanetglobal@gmail.com.");
+        try { await docsPenalty(j); } catch (e) { console.error("kazna (upload)", e.message); } // rok je možda prošao pre ovog upload-a
         const month = String(j.month || j.from?.date || new Date().toISOString()).slice(0, 7);
         const folder = await ensurePath(["PLANET GLOBAL", "Logistika", month, safe(j.no || j.id), "Prevoznik - CMR i racun"]);
         const ext = (String(b.name || "").match(/\.[A-Za-z0-9]{2,5}$/) || [type === "application/pdf" ? ".pdf" : ".jpg"])[0];

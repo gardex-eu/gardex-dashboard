@@ -95,7 +95,7 @@ footer{color:var(--mute);font-size:12px;text-align:center;margin-top:24px}
       ${fileStep(4, "invoice", "Invoice", `Your invoice for this transport. Please state our order number ${esc(J.no)} on the invoice.`)}
       <div class="warn"><b>Please note – deductions</b>
         Status updates for loading and unloading must be confirmed here within 30 minutes. If a status update is missing, we will deduct <b style="display:inline;color:inherit">EUR 30</b> from the agreed price.<br>
-        The CMR and the invoice must be uploaded within 12 hours after unloading. If they are late, we will deduct <b style="display:inline;color:inherit">EUR 30</b> from the agreed price.</div>
+        The CMR and the invoice must be uploaded within 24 hours after unloading. If they are late, <b style="display:inline;color:inherit">EUR 30</b> is deducted from the agreed price (credit note). The deduction remains even if the documents are sent later.</div>
       <footer>PLANET GLOBAL d.o.o. · Lucan 38, SI-6320 Portorož · planetglobal.dispo@gmail.com</footer>`;
     document.querySelectorAll("[data-st]").forEach(b => b.onclick = async () => {
       const step = b.dataset.st, v = $("#t-" + step).value; b.disabled = true;
