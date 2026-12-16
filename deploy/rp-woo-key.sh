@@ -9,9 +9,10 @@ echo "Kod sajta: si, de, at, it, es (glavni sajt: com)"
 read -rp "1/5 Kod sajta: " KOD
 read -rp "2/5 Naziv (npr. RefrigerantPro Deutschland): " NAZIV
 read -rp "3/5 Adresa sajta (npr. https://refrigerantpro.com/de): " URL
-ask() { local v=""; while [ -z "$v" ]; do read -rsp "$2: " v; echo; v="$(printf '%s' "$v" | tr -d '\r[:space:]')"; done; printf -v "$1" '%s' "$v"; }
-echo "Ključeve nalepite desnim klikom i pritisnite Enter. Tekst se ne vidi – to je u redu."
+ask() { local v=""; while [ -z "$v" ]; do read -rp "$2: " v; v="$(printf '%s' "$v" | tr -d '\r[:space:]')"; [ -z "$v" ] && echo "   (prazno – ključ nije nalepljen, pokušajte ponovo)"; done; printf -v "$1" '%s' "$v"; }
+echo "Ključeve nalepite (desni klik, Ctrl+V ili Shift+Insert) i pritisnite Enter. NE šaljite snimak ekrana sa ključevima."
 ask CK "4/5 Consumer key (ck_…)"
 ask CS "5/5 Consumer secret (cs_…)"
 esc(){ printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 printf '{"kod":"%s","naziv":"%s","url":"%s","key":"%s","secret":"%s"}' "$(esc "$KOD")" "$(esc "$NAZIV")" "$(esc "$URL")" "$(esc "$CK")" "$(esc "$CS")" | $RP exec -T rp node server/rp-sites.js add
+clear 2>/dev/null || true; $RP exec -T rp node server/rp-sites.js list
