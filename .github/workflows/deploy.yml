@@ -47,7 +47,7 @@ jobs:
           HOST: ${{ secrets.SERVER_HOST }}
         run: |
           rsync -az --delete -e "ssh -i ~/.ssh/deploy" \
-            --exclude '.git' --exclude 'data/' --exclude '.env' --exclude 'data-pg/' --exclude '.env.pg' \
+            --exclude '.git' --exclude 'data/' --exclude '.env' --exclude 'data-pg/' --exclude '.env.pg' --exclude 'data-rp/' --exclude '.env.rp' \
             ./ "root@$HOST:/opt/gardex-dashboard/"
 
       - name: Pokretanje nove verzije
@@ -79,5 +79,17 @@ jobs:
               fi
             else
               echo "PLANET GLOBAL još nije instaliran (bash deploy/install-pg.sh)."
+            fi
+            if [ -f .env.rp ]; then
+              RP="docker compose -f docker-compose.rp.yml --env-file .env.rp"
+              $RP up -d --build
+              sleep 5
+              if $RP exec -T rp wget -qO- http://127.0.0.1:8080/healthz | grep -q ok; then
+                echo "REFRIGERANT PRO dashboard radi."
+              else
+                echo "REFRIGERANT PRO dashboard ne odgovara – poslednji logovi:"; $RP logs --tail 40 rp; exit 1
+              fi
+            else
+              echo "REFRIGERANT PRO još nije instaliran (bash deploy/install-rp.sh)."
             fi
             docker image prune -f >/dev/null'

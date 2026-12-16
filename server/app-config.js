@@ -42,6 +42,23 @@ const APPS = {
       ["roles", "Vozači – pristup"], ["join", "Prijave vozača"], ["drv", "Ture za aplikaciju vozača"], ["pub", "Javni podaci"],
     ],
   },
+  refrigerantpro: {
+    name: "refrigerantpro",
+    title: "REFRIGERANT PRO dashboard",
+    sub: "SABAH BAU d.o.o.",
+    letter: "R",
+    short: "Refrigerant Pro",
+    publicDir: path.join(ROOT, "apps", "refrigerantpro", "public"),
+    roles: [
+      ["ceo", "Vlasnik", { admin: true, collections: { "*": "rw" } }],
+      ["manager", "Manager", { admin: false, collections: { "*": "rw" } }],
+      ["pregled", "Samo pregled", { admin: false, collections: { "*": "r" } }],
+    ],
+    cols: [
+      ["*", "Sve ostalo"], ["orders", "Porudžbine"], ["products", "Proizvodi, cene i lager"], ["invoices", "Računi i predračuni"],
+      ["pdfs", "PDF dokumenti"], ["settings", "Podešavanja (podaci firme)"], ["istorija", "Istorija izmena cena"],
+    ],
+  },
 };
 
 const cfg = APPS[APP] || APPS.gardex;

@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="sr-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>REFRIGERANT PRO dashboard</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2313212a'/%3E%3Ctext x='16' y='22' font-family='Arial' font-weight='900' font-size='17' fill='%234fc3cf' text-anchor='middle'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="/shim.js"></script>
+<style>
+:root{
+  --bg:#eceff1; --panel:#ffffff; --ink:#14191e; --muted:#5b6570; --line:#d3d9de; --chip:#e3e8ec;
+  --accent:#0b6e79; --accent-ink:#ffffff; --accent-soft:#d6eef0;
+  --ok:#1b7446; --warn:#a8670c; --bad:#b42318; --ok-soft:#dcf0e4; --warn-soft:#f8ead2; --bad-soft:#f9dedb;
+  --side:#13212a; --side-ink:#c3d1d9; --side-active:#ffffff;
+  --f-display:"Archivo","Arial Narrow",system-ui,sans-serif; --f-body:"IBM Plex Sans",system-ui,sans-serif; --f-mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){:root{--bg:#0d1214;--panel:#151c1f;--ink:#e4e9eb;--muted:#96a3a9;--line:#28333a;--chip:#20292e;--accent:#4fc3cf;--accent-ink:#04191c;--accent-soft:#16323a;--ok:#4cc58c;--warn:#e3aa4c;--bad:#f2786c;--ok-soft:#173326;--warn-soft:#3a2c14;--bad-soft:#3d1c19;--side:#090d0f;--side-ink:#98a8b0;color-scheme:dark}}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 var(--f-body);overflow-x:clip}
+.app{display:grid;grid-template-columns:230px 1fr;min-height:100%}
+.side{background:var(--side);color:var(--side-ink);padding:20px 14px 70px;display:flex;flex-direction:column;gap:18px;position:sticky;top:0;height:100vh}
+.brand{font:800 21px/1 var(--f-display);color:var(--side-active);letter-spacing:.01em;padding:0 8px}
+.brand small{display:block;font:500 12px/1.4 var(--f-body);color:var(--side-ink);margin-top:6px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav a{color:var(--side-ink);text-decoration:none;padding:9px 10px;border-radius:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:500;min-height:40px}
+.nav a:hover{background:rgba(255,255,255,.06);color:var(--side-active)}
+.nav a.on{background:rgba(255,255,255,.1);color:var(--side-active);box-shadow:inset 3px 0 0 var(--accent)}
+.nav .badge{font:500 12px var(--f-mono);background:var(--bad);color:#fff;border-radius:10px;padding:1px 7px}
+.nav .badge.w{background:var(--warn)}
+.sidefoot{margin-top:auto;font-size:12.5px;padding:0 8px}
+main{padding:24px clamp(16px,3vw,36px) 80px}
+.head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:18px}
+h1{font:800 28px/1.1 var(--f-display);margin:0;text-wrap:balance}
+.head p{margin:4px 0 0;color:var(--muted);max-width:75ch}
+h3{font:700 15px/1.2 var(--f-display);margin:0 0 12px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{font:600 14px var(--f-body);border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:8px 13px;border-radius:7px;cursor:pointer;white-space:nowrap;min-height:36px;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{border-color:var(--accent)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.p{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.s{padding:4px 9px;font-size:13px;min-height:30px}
+.btn.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.tile .l{font-size:12.5px;color:var(--muted);font-weight:600}
+.tile .v{font:700 23px/1.15 var(--f-display);margin-top:6px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tile .s{font-size:13px;color:var(--muted);margin-top:2px}
+.tile.warn{box-shadow:inset 4px 0 0 var(--warn)}.tile.bad{box-shadow:inset 4px 0 0 var(--bad)}.tile.ok{box-shadow:inset 4px 0 0 var(--ok)}
+.grid2{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;margin-bottom:16px;align-items:start}
+.grid2.even{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.grid2 .panel{margin-bottom:0}
+.tw{overflow-x:auto;margin:0 -4px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12.5px;color:var(--muted);font-weight:600;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+tr.sub td{background:var(--bg);font-size:13.5px}
+td.n,th.n{text-align:right;font-family:var(--f-mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+td.m{font-family:var(--f-mono);font-size:13px;white-space:nowrap}
+.sub{color:var(--muted);font-size:13px}
+.pill{display:inline-block;font-size:12.5px;font-weight:600;padding:2px 9px;border-radius:20px;background:var(--chip);color:var(--ink);white-space:nowrap}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.warn{background:var(--warn-soft);color:var(--warn)}.pill.bad{background:var(--bad-soft);color:var(--bad)}.pill.acc{background:var(--accent-soft);color:var(--accent)}
+.cc{display:inline-block;font:600 12px var(--f-mono);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-right:6px}
+.alerts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.alerts li{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border-radius:7px;background:var(--bg);font-size:14px}
+.alerts li::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;margin-top:6px;background:var(--muted)}
+.alerts li.bad::before{background:var(--bad)}.alerts li.warn::before{background:var(--warn)}.alerts li.ok::before{background:var(--ok)}
+.alerts a{color:inherit}
+.fig{position:relative;height:220px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.fig text{fill:var(--muted);font:11px var(--f-mono)}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font:12px/1.35 var(--f-mono);padding:6px 8px;border-radius:6px;white-space:nowrap;opacity:0}
+.hbar{display:grid;grid-template-columns:minmax(0,150px) 1fr auto;gap:10px;align-items:center;font-size:14px;margin-bottom:8px}
+.hbar .t{background:var(--chip);border-radius:5px}.hbar .b{height:10px;border-radius:5px;background:var(--accent)}
+select,input,textarea{font:15px var(--f-body);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:7px 9px}
+select.inl{padding:4px 8px;font-size:14px}
+input.pr{width:90px;text-align:right;font-family:var(--f-mono);font-size:14px;padding:5px 7px}
+input.pr.ch{border-color:var(--warn);background:var(--warn-soft)}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted);font-weight:600}
+label.f input,label.f select,label.f textarea{font-weight:400;color:var(--ink)}
+.fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.note{font-size:13px;color:var(--muted);margin-top:10px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;z-index:9800;max-width:90vw}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9600;display:flex;align-items:flex-start;justify-content:center;padding:5vh 12px;overflow:auto}
+.modal{background:var(--panel);border-radius:12px;padding:20px;width:min(760px,100%);box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.modal h2{font:800 21px/1.2 var(--f-display);margin:0 0 4px}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:4px 12px;font-size:14px;margin:12px 0}
+.kv b{color:var(--muted);font-weight:600}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+@media (max-width:900px){.grid2,.grid2.even{grid-template-columns:1fr}}
+@media (max-width:800px){
+  .app{grid-template-columns:1fr}
+  .side{position:sticky;top:0;height:auto;flex-direction:column;align-items:stretch;padding:10px 0 0;gap:8px;z-index:20;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+  .brand small,.sidefoot{display:none}.brand{font-size:17px;padding:0 14px}
+  .nav{flex-direction:row;overflow-x:auto;scrollbar-width:none;padding:0 10px 8px;gap:6px}
+  .nav::-webkit-scrollbar{display:none}
+  .nav a{white-space:nowrap;padding:7px 12px;min-height:36px;border-radius:20px;background:rgba(255,255,255,.06);flex:none}
+  .nav a.on{background:var(--accent);color:var(--accent-ink);box-shadow:none}
+  .kv{grid-template-columns:1fr}
+}
+@media(max-width:600px){
+  main{padding:14px 12px 80px}
+  h1{font-size:22px}
+  .tiles{grid-template-columns:1fr 1fr;gap:8px}
+  .tile{padding:12px}.tile .v{font-size:20px;white-space:normal}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">REFRIGERANT<span style="color:var(--accent)">PRO</span><small>Dashboard · SABAH BAU d.o.o.</small></div>
+    <nav class="nav" id="nav">
+      <a href="#pregled">Pregled</a>
+      <a href="#porudzbine">Porudžbine <span id="b-por"></span></a>
+      <a href="#kupci">Kupci</a>
+      <a href="#proizvodi">Proizvodi, cene i lager <span id="b-lag"></span></a>
+      <a href="#racuni">Računi <span id="b-rac"></span></a>
+      <a href="#podesavanja">Podešavanja <span id="b-pod"></span></a>
+    </nav>
+    <div class="sidefoot" id="sf"></div>
+  </aside>
+  <main id="main"><p class="sub">Učitavam…</p></main>
+</div>
+<script>
+(async()=>{
+"use strict";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const nfe=new Intl.NumberFormat("sl-SI",{minimumFractionDigits:2,maximumFractionDigits:2});
+const nf=new Intl.NumberFormat("sl-SI",{maximumFractionDigits:0});
+const eur=v=>nfe.format(Math.round((+v||0)*100)/100)+" €";
+const eur0=v=>nf.format(Math.round(+v||0))+" €";
+const pad=n=>String(n).padStart(2,"0");
+const dkey=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const fd=iso=>{const d=new Date(iso);return isNaN(d)?"":pad(d.getDate())+"."+pad(d.getMonth()+1)+"."+String(d.getFullYear()).slice(2);};
+const ft=iso=>{const d=new Date(iso);return isNaN(d)?"":pad(d.getHours())+":"+pad(d.getMinutes());};
+const num=v=>{const n=parseFloat(String(v??"").replace(",","."));return isFinite(n)?n:0;};
+const EU=["AT","BE","BG","CY","CZ","DE","DK","EE","ES","FI","FR","GR","HR","HU","IE","IT","LT","LU","LV","MT","NL","PL","PT","RO","SE","SI","SK"];
+const CN={SI:"Slovenija",HR:"Hrvatska",AT:"Austrija",DE:"Nemačka",IT:"Italija",ES:"Španija",FR:"Francuska",HU:"Mađarska",NL:"Holandija",BE:"Belgija",CZ:"Češka",SK:"Slovačka",PL:"Poljska",RO:"Rumunija",BG:"Bugarska",GR:"Grčka",PT:"Portugal",IE:"Irska",DK:"Danska",SE:"Švedska",FI:"Finska",LU:"Luksemburg",LT:"Litvanija",LV:"Letonija",EE:"Estonija",CY:"Kipar",MT:"Malta",RS:"Srbija",BA:"BiH",CH:"Švajcarska",GB:"UK"};
+const flag=k=>k?`<span class="cc">${esc(k)}</span>`:"";
+function toast(t){const e=document.createElement("div");e.className="toast";e.textContent=t;document.body.appendChild(e);setTimeout(()=>e.remove(),3800);}
+async function api(method,url,body){const r=await fetch(url,{method,credentials:"same-origin",headers:{"Content-Type":"application/json","X-Gardex":"1"},body:body===undefined?undefined:JSON.stringify(body)});let j={};try{j=await r.json();}catch(_){}if(r.status===401){location.href="/login";throw new Error("Prijavite se");}if(!r.ok||j.ok===false)throw new Error(j.error&&j.message?j.message:(j.error||j.message||"HTTP "+r.status));return j;}
+function modal(html){closeModal();const b=document.createElement("div");b.className="modal-bg";b.id="mdl";b.innerHTML=`<div class="modal" role="dialog" aria-modal="true">${html}</div>`;b.addEventListener("click",e=>{if(e.target===b)closeModal();});document.body.appendChild(b);}
+function closeModal(){const m=$("#mdl");if(m)m.remove();}
+
+const ST={pending:["Čeka uplatu","warn"],"on-hold":["Na čekanju","warn"],processing:["U obradi","acc"],completed:["Završena","ok"],cancelled:["Otkazana",""],refunded:["Refundirana",""],failed:["Neuspela","bad"]};
+const pill=(map,k)=>{const x=map[k]||[k||"—",""];return `<span class="pill ${x[1]}">${esc(x[0])}</span>`;};
+
+/* ---------- podaci (uživo) ---------- */
+const db=await claude.use("db"), me=await claude.use("user");
+if(!db){location.href="/login";return;}
+const S={orders:[],products:[],invoices:[],istorija:[],settings:{},status:null,loaded:new Set()};
+const live=(col,key,order)=>{let q=db.collection(col);if(order)q=q.orderBy(order,"desc");q.onSnapshot(s=>{if(col==="settings"){S.settings={};s.docs.forEach(d=>S.settings[d.id]=d.data());}else S[key]=s.docs.map(d=>({id:d.id,...d.data()}));S.loaded.add(col);render(true);},e=>console.warn(col,e));};
+live("orders","orders","at");live("products","products");live("invoices","invoices","datum");live("settings","settings");live("istorija","istorija","at");
+async function loadStatus(){try{S.status=await api("GET","/api/rp/status");}catch(e){S.status={err:e.message};}render(true);}
+loadStatus(); setInterval(loadStatus,60000);
+
+const isOpen=o=>["pending","on-hold","processing"].includes(o.wooStatus);
+const noInv=o=>!o.racunId&&["processing","completed"].includes(o.wooStatus);
+const lowStock=()=>{const out=[];for(const p of S.products){if(p.varijacije&&p.varijacije.length){for(const v of p.varijacije)if(v.lager!==null&&v.lager!==undefined&&v.lager<=3)out.push({p,v});}else if(p.lager!==null&&p.lager!==undefined&&p.lager<=3)out.push({p});}return out;};
+const firma=()=>S.settings.firma||{};
+const sites=()=>(S.status&&S.status.sajtovi)||[];
+
+/* ---------- Pregled ---------- */
+function vPregled(){
+  const O=S.orders.filter(o=>!["cancelled","failed","refunded"].includes(o.wooStatus));
+  const since=Date.now()-30*864e5, o30=O.filter(o=>Date.parse(o.at)>=since);
+  const rev30=o30.reduce((a,o)=>a+(+o.neto||0),0);
+  const today=dkey(new Date()), oT=O.filter(o=>dkey(new Date(o.at))===today);
+  const ks=[];for(let i=29;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);ks.push(dkey(d));}
+  const byDay=ks.map(k=>[k,O.filter(o=>dkey(new Date(o.at))===k).reduce((a,o)=>a+(+o.neto||0),0)]);
+  const byC={};o30.forEach(o=>{const k=o.drzava||"?";byC[k]=(byC[k]||0)+(+o.neto||0);});
+  const bc=Object.entries(byC).sort((a,b)=>b[1]-a[1]);const mx=bc[0]?bc[0][1]:1;
+  const bySite={};o30.forEach(o=>{const k=o.sajtNaziv||o.sajt;bySite[k]=(bySite[k]||0)+(+o.neto||0);});
+  const low=lowStock(), ni=S.orders.filter(noInv), open=S.orders.filter(isOpen), noVat=S.orders.filter(o=>isOpen(o)&&!o.ddvId);
+  const al=[];
+  if(!S.status||!S.status.woo) al.push(["bad","Sajtovi još nisu povezani – porudžbine ne stižu","podesavanja"]);
+  if(S.status&&S.status.woo&&!S.status.gmail) al.push(["warn","Gmail klimaplin26 nije povezan – računi se ne šalju mejlom","podesavanja"]);
+  if(!firma().iban) al.push(["warn","Upišite IBAN i banku (za račune i predračune)","podesavanja"]);
+  ni.slice(0,6).forEach(o=>al.push(["warn",`<b>${esc(o.broj)}</b> ${esc(o.kupac)} – plaćena/u obradi, a nema račun`,"porudzbine"]));
+  noVat.slice(0,4).forEach(o=>al.push(["warn",`<b>${esc(o.broj)}</b> ${esc(o.kupac)} – kupac nije upisao ID za DDV (račun je neto)`,"porudzbine"]));
+  low.slice(0,5).forEach(x=>al.push(["warn",`<b>${esc(x.p.naziv)}${x.v?" · "+esc(x.v.naziv):""}</b> (${esc(x.p.sajtNaziv)}): na lageru ${x.v?x.v.lager:x.p.lager}`,"proizvodi"]));
+  if(!al.length) al.push(["ok","Sve je u redu.","pregled"]);
+  return `<div class="head"><div><h1>${o30.length?`Prodaja ${eur0(rev30)} u 30 dana`:"Pregled"}</h1><p>Neto iznosi, porudžbine sa svih ${sites().length||6} sajtova Refrigerant Pro.</p></div><button class="btn" data-act="sync">↻ Osveži sa sajtova</button></div>
+  <section class="tiles">
+    ${tile("Prodaja danas",eur(oT.reduce((a,o)=>a+(+o.neto||0),0)),oT.length+" porudžbina")}
+    ${tile("Porudžbine 30 dana",String(o30.length),o30.length?"prosek "+eur0(rev30/o30.length):"")}
+    ${tile("Otvorene",String(open.length),"čekaju uplatu ili slanje",open.length?"warn":"ok")}
+    ${tile("Bez računa",String(ni.length),"u obradi ili završene",ni.length?"warn":"ok")}
+    ${tile("Nizak lager",String(low.length),"3 kom ili manje",low.length?"warn":"ok")}
+  </section>
+  <div class="grid2"><div class="panel"><h3>Prodaja po danu, poslednjih 30 dana (neto)</h3><div class="fig" id="ch"></div></div>
+  <div class="panel"><h3>Traži pažnju</h3><ul class="alerts">${al.map(([c,t,v])=>`<li class="${c}"><span>${t} · <a href="#${v}">otvori</a></span></li>`).join("")}</ul></div></div>
+  <div class="grid2 even"><div class="panel"><h3>Prodaja po državi kupca, 30 dana</h3>${bc.length?bc.map(([c,v])=>`<div class="hbar"><span>${flag(c)}${esc(CN[c]||c)}</span><div class="t"><div class="b" style="width:${Math.max(2,v/mx*100)}%"></div></div><span class="m">${eur0(v)}</span></div>`).join(""):'<p class="sub">Još nema porudžbina.</p>'}</div>
+  <div class="panel"><h3>Po sajtu, 30 dana</h3>${Object.keys(bySite).length?Object.entries(bySite).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="hbar"><span>${esc(k)}</span><div class="t"><div class="b" style="width:${Math.max(2,v/Math.max(...Object.values(bySite))*100)}%"></div></div><span class="m">${eur0(v)}</span></div>`).join(""):'<p class="sub">Još nema porudžbina.</p>'}</div></div>
+  <script type="application/json" id="ks">${JSON.stringify(byDay)}<\/script>`;
+}
+const tile=(l,v,s,cls)=>`<div class="tile ${cls||""}"><div class="l">${esc(l)}</div><div class="v">${esc(v)}</div>${s?`<div class="s">${esc(s)}</div>`:""}</div>`;
+
+/* ---------- Porudžbine ---------- */
+let fSite="", fSt="otvorene", fQ="";
+function vPorudzbine(){
+  const L=S.orders.filter(o=>(!fSite||o.sajt===fSite)&&(fSt==="sve"||(fSt==="otvorene"?isOpen(o):fSt==="bezracuna"?noInv(o):o.wooStatus===fSt))&&(!fQ||(o.broj+" "+o.kupac+" "+o.email).toLowerCase().includes(fQ.toLowerCase())));
+  return `<div class="head"><div><h1>Porudžbine</h1><p>Sa svih sajtova, osvežava se samo na 5 minuta. Status koji promenite ovde menja se i na sajtu (kupac dobija mejl od sajta).</p></div>
+  <div class="row"><input id="fQ" placeholder="Traži broj, kupca, email" value="${esc(fQ)}" style="width:220px"><select class="inl" id="fSite"><option value="">Svi sajtovi</option>${[...new Set(S.orders.map(o=>o.sajt))].map(k=>`<option value="${esc(k)}" ${fSite===k?"selected":""}>${esc((S.orders.find(o=>o.sajt===k)||{}).sajtNaziv||k)}</option>`).join("")}</select>
+  <select class="inl" id="fSt">${[["otvorene","Otvorene"],["bezracuna","Bez računa"],["sve","Sve"],...Object.entries(ST).map(([k,v])=>[k,v[0]])].map(([k,v])=>`<option value="${k}" ${fSt===k?"selected":""}>${esc(v)}</option>`).join("")}</select><button class="btn" data-act="sync">↻ Osveži</button></div></div>
+  <div class="panel">${L.length?`<div class="tw"><table><thead><tr><th>Broj · vreme</th><th>Kupac</th><th>Proizvodi</th><th class="n">Neto</th><th>Plaćanje</th><th>Status</th><th>Dokumenti</th><th></th></tr></thead><tbody>
+  ${L.slice(0,200).map(o=>`<tr><td class="m">${esc(o.broj)}<div class="sub">${fd(o.at)} ${ft(o.at)}</div></td><td>${flag(o.drzava)}<b>${esc(o.kupac)}</b><div class="sub">${o.ddvId?"ID za DDV "+esc(o.ddvId):'<span style="color:var(--warn)">bez ID za DDV</span>'}</div></td><td class="sub">${(o.stavke||[]).filter(s=>!s.dostava).map(s=>s.kol+"× "+esc(s.naziv)).join("<br>")}</td><td class="n">${eur(o.neto)}</td><td class="sub">${esc(o.placanje)}${o.placeno?'<div><span class="pill ok">plaćeno</span></div>':""}</td><td>${pill(ST,o.wooStatus)}</td><td class="m">${o.predracunBroj?`<a href="${esc(link(o.predracunId))}" target="_blank" rel="noopener">P ${esc(o.predracunBroj)}</a><br>`:""}${o.racunBroj?`<a href="${esc(link(o.racunId))}" target="_blank" rel="noopener">R ${esc(o.racunBroj)}</a>`:(noInv(o)?'<span class="pill warn">nema računa</span>':"")}</td><td><button class="btn s p" data-act="order" data-id="${esc(o.id)}">Otvori</button></td></tr>`).join("")}
+  </tbody></table></div>`:`<div class="empty">${S.orders.length?"Nema porudžbina za ovaj filter.":(S.status&&S.status.woo?"Još nema porudžbina sa sajtova.":"Sajtovi još nisu povezani (Podešavanja).")}</div>`}</div>`;
+}
+const link=invId=>{const i=S.invoices.find(x=>x.id===invId);return i?"/d/"+i.token:"#";};
+function orderModal(id){
+  const o=S.orders.find(x=>x.id===id);if(!o)return;
+  const P=o.predracunId&&S.invoices.find(x=>x.id===o.predracunId), R=o.racunId&&S.invoices.find(x=>x.id===o.racunId);
+  modal(`<h2>${esc(o.broj)} · ${esc(o.kupac)}</h2><p class="sub">${esc(o.sajtNaziv)} · ${fd(o.at)} ${ft(o.at)} · ${pill(ST,o.wooStatus)}</p>
+  <div class="kv"><b>Kupac</b><span>${esc([o.firma,o.ime].filter(Boolean).join(" · "))}<br>${esc(o.adresa)}, ${esc(o.mesto)}, ${esc(CN[o.drzava]||o.drzava)}</span>
+  <b>ID za DDV</b><span>${o.ddvId?esc(o.ddvId):'<span class="pill warn">nije upisan</span> <span class="sub">račun je neto (obrnuta davčna obveznost) – proverite da je kupac firma</span>'}</span>
+  <b>Kontakt</b><span>${esc(o.email)}${o.telefon?" · "+esc(o.telefon):""}</span>
+  ${o.dostava&&o.dostava.adresa?`<b>Dostava</b><span>${esc(o.dostava.ime)}<br>${esc(o.dostava.adresa)}, ${esc(o.dostava.mesto)}, ${esc(CN[o.dostava.drzava]||o.dostava.drzava)}</span>`:""}
+  <b>Plaćanje</b><span>${esc(o.placanje)} ${o.placeno?'<span class="pill ok">plaćeno '+fd(o.placenoAt)+'</span>':'<span class="pill warn">nije plaćeno</span>'}</span>
+  ${o.napomenaKupca?`<b>Napomena kupca</b><span>${esc(o.napomenaKupca)}</span>`:""}</div>
+  <div class="tw"><table><thead><tr><th>Stavka</th><th class="n">Kol.</th><th class="n">Cena neto</th><th class="n">Neto</th></tr></thead><tbody>${(o.stavke||[]).map(s=>`<tr><td>${esc(s.naziv)}${s.sku?` <span class="sub">${esc(s.sku)}</span>`:""}</td><td class="n">${s.kol}</td><td class="n">${eur(s.cenaNeto)}</td><td class="n">${eur(s.neto)}</td></tr>`).join("")}
+  <tr><td colspan="3"><b>Ukupno neto (na računu)</b>${o.pdv?`<div class="sub">sajt je obračunao i PDV ${eur(o.pdv)} (ukupno ${eur(o.ukupno)}); račun se izdaje neto</div>`:""}</td><td class="n"><b>${eur(o.neto)}</b></td></tr></tbody></table></div>
+  <div class="panel" style="margin:14px 0 0;background:var(--bg)"><h3>Dokumenti</h3>
+   <div class="row">${P?`<a class="btn s" href="/d/${esc(P.token)}" target="_blank" rel="noopener">📄 Predračun ${esc(P.broj)}</a>${P.poslato?'<span class="sub">✓ poslat '+fd(P.poslatoAt)+'</span>':`<button class="btn s" data-act="sendInv" data-id="${esc(P.id)}">✉ Pošalji kupcu</button>`}`:`<button class="btn s" data-act="issue" data-tip="predracun" data-id="${esc(o.id)}">Napravi predračun</button>`}</div>
+   <div class="row" style="margin-top:8px">${R?`<a class="btn s" href="/d/${esc(R.token)}" target="_blank" rel="noopener">📄 Račun ${esc(R.broj)}</a>${R.poslato?'<span class="sub">✓ poslat '+fd(R.poslatoAt)+' na '+esc(R.poslatoNa)+'</span>':`<button class="btn s" data-act="sendInv" data-id="${esc(R.id)}">✉ Pošalji kupcu</button>`}`:`<button class="btn s p" data-act="issue" data-tip="racun" data-id="${esc(o.id)}">Izdaj račun</button><label class="row sub"><input type="checkbox" id="sendNow" checked> odmah pošalji kupcu (${esc(o.email||"nema emaila")})</label>`}</div>
+   <p class="note" id="docSt"></p></div>
+  <div class="panel" style="margin:14px 0 0;background:var(--bg)"><h3>Status na sajtu</h3><div class="row"><select class="inl" id="newSt">${Object.entries(ST).filter(([k])=>k!=="failed").map(([k,v])=>`<option value="${k}" ${o.wooStatus===k?"selected":""}>${esc(v[0])}</option>`).join("")}</select><input id="stNote" placeholder="Poruka kupcu (opciono, npr. broj za praćenje)" style="flex:1;min-width:200px"><button class="btn p" data-act="setSt" data-id="${esc(o.id)}">Sačuvaj na sajtu</button></div></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-act="close">Zatvori</button></div>`);
+}
+
+/* ---------- Kupci ---------- */
+function vKupci(){
+  const m={};S.orders.filter(o=>!["cancelled","failed"].includes(o.wooStatus)).forEach(o=>{const k=(o.ddvId||o.email||o.kupac).toLowerCase();const x=m[k]=m[k]||{k:o.kupac,email:o.email,c:o.drzava,vat:o.ddvId,tel:o.telefon,n:0,uk:0,last:o.at,sites:new Set()};x.n++;x.uk+=+o.neto||0;if(o.at>x.last)x.last=o.at;x.sites.add(o.sajtNaziv);});
+  const L=Object.values(m).sort((a,b)=>b.uk-a.uk);
+  return `<div class="head"><div><h1>Kupci</h1><p>Puni se sam iz porudžbina sa svih sajtova (isti kupac po ID za DDV ili emailu).</p></div><button class="btn" data-act="csv">⬇ Izvoz (CSV)</button></div>
+  <section class="tiles">${tile("Kupaca",String(L.length),L.filter(x=>x.n>1).length+" kupilo više puta")}${tile("Sa ID za DDV",String(L.filter(x=>x.vat).length),"")}${L[0]?tile("Najveći kupac",eur0(L[0].uk),L[0].k):""}</section>
+  <div class="panel">${L.length?`<div class="tw"><table><thead><tr><th>Kupac</th><th>Država</th><th>ID za DDV</th><th>Email · telefon</th><th class="n">Porudžbina</th><th class="n">Ukupno neto</th><th>Poslednja</th><th>Sajt</th></tr></thead><tbody>${L.map(x=>`<tr><td><b>${esc(x.k)}</b></td><td>${flag(x.c)}${esc(CN[x.c]||x.c)}</td><td class="m">${esc(x.vat||"—")}</td><td class="sub">${esc(x.email)}${x.tel?"<br>"+esc(x.tel):""}</td><td class="n">${x.n}</td><td class="n">${eur(x.uk)}</td><td class="m">${fd(x.last)}</td><td class="sub">${esc([...x.sites].join(", "))}</td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">Još nema kupaca.</div>'}</div>`;
+}
+
+/* ---------- Proizvodi ---------- */
+let pSite="";
+function vProizvodi(){
+  const ss=[...new Map(S.products.map(p=>[p.sajt,p.sajtNaziv])).entries()];
+  if(!pSite&&ss.length) pSite=ss[0][0];
+  const L=S.products.filter(p=>p.sajt===pSite).sort((a,b)=>String(a.naziv).localeCompare(String(b.naziv)));
+  const row=(p,v)=>{const x=v||p,key=p.id+(v?":"+v.wooId:"");return `<tr class="${v?"sub":""}" data-key="${esc(key)}"><td>${v?"↳ "+esc(v.naziv):`<b>${esc(p.naziv)}</b>${p.status!=="publish"?` <span class="pill">${esc(p.status)}</span>`:""}${p.link?` <a class="sub" href="${esc(p.link)}" target="_blank" rel="noopener">sajt ↗</a>`:""}`}<div class="sub">${esc(x.sku||"")}</div></td>
+   ${p.tip==="variable"&&!v?'<td colspan="4" class="sub">cene i lager po varijantama ispod</td>':`<td class="n"><input class="pr" data-f="cena" value="${esc(x.cena)}" inputmode="decimal"></td><td class="n"><input class="pr" data-f="akcija" value="${esc(x.akcija)}" inputmode="decimal" placeholder="—"></td><td class="n"><input class="pr" data-f="lager" value="${x.lager===null||x.lager===undefined?"":esc(x.lager)}" inputmode="numeric" placeholder="ne prati"></td><td><button class="btn s p" data-act="saveP" data-id="${esc(p.id)}" data-v="${v?v.wooId:""}">Sačuvaj</button></td>`}</tr>`;};
+  return `<div class="head"><div><h1>Proizvodi, cene i lager</h1><p>Cene su sa sajta (kako ih sajt prikazuje kupcu). Izmenite i kliknite „Sačuvaj” – upisuje se odmah na izabrani sajt. Prazno polje „Akcija” uklanja akcijsku cenu.</p></div>
+  <div class="row">${ss.map(([k,n])=>`<button class="btn s ${pSite===k?"on":""}" data-act="pSite" data-k="${esc(k)}">${esc(n)}</button>`).join("")}<button class="btn" data-act="sync">↻ Osveži</button></div></div>
+  <div class="panel">${L.length?`<div class="tw"><table><thead><tr><th>Proizvod</th><th class="n">Cena</th><th class="n">Akcija</th><th class="n">Lager</th><th></th></tr></thead><tbody>${L.map(p=>row(p)+(p.varijacije||[]).map(v=>row(p,v)).join("")).join("")}</tbody></table></div>`:'<div class="empty">Proizvodi se učitavaju sa sajta kad se sajt poveže (Podešavanja).</div>'}
+  <p class="note">Izmene na jednom sajtu ne menjaju ostale sajtove (svaki sajt ima svoje cene i lager).</p></div>
+  ${S.istorija.length?`<div class="panel"><h3>Poslednje izmene</h3><div class="tw"><table><tbody>${S.istorija.slice(0,15).map(h=>`<tr><td class="m">${fd(h.at)} ${ft(h.at)}</td><td>${esc(h.sajt||"")}</td><td><b>${esc(h.proizvod)}</b>${h.varijacija?" · "+esc(h.varijacija):""}</td><td class="sub">${esc(Object.entries(h.izmena||{}).filter(([k])=>k!=="manage_stock").map(([k,v])=>({regular_price:"cena",sale_price:"akcija",stock_quantity:"lager"}[k]||k)+" "+(v===""?"—":v)).join(", "))}</td><td class="sub">${esc(h.ko)}</td></tr>`).join("")}</tbody></table></div></div>`:""}`;
+}
+
+/* ---------- Računi ---------- */
+let fInv="sve";
+function vRacuni(){
+  const L=S.invoices.filter(i=>fInv==="sve"||i.tip===fInv);
+  const R=S.invoices.filter(i=>i.tip==="R");
+  return `<div class="head"><div><h1>Računi i predračuni</h1><p>Izdaju se iz porudžbine (Porudžbine → Otvori). Svi računi su neto – obrnuta davčna obveznost (EU firme) ili izvoz.</p></div>
+  <div class="row">${[["sve","Svi"],["R","Računi"],["P","Predračuni"]].map(([k,v])=>`<button class="btn s ${fInv===k?"on":""}" data-act="fInv" data-k="${k}">${v}</button>`).join("")}</div></div>
+  <section class="tiles">${tile("Računa",String(R.length),eur0(R.reduce((a,i)=>a+(+i.ukupno||0),0)))}${tile("Nije poslato",String(S.invoices.filter(i=>!i.poslato).length),"",S.invoices.some(i=>!i.poslato)?"warn":"ok")}${tile("Sledeći broj računa",(firma().prefiks||"")+(firma().godina||new Date().getFullYear())+"-"+((S.settings.brojaci||{})["R"+(firma().godina||new Date().getFullYear())]||firma().sledeciR||1),"")}</section>
+  <div class="panel">${L.length?`<div class="tw"><table><thead><tr><th>Broj</th><th>Vrsta</th><th>Datum</th><th>Kupac</th><th>Porudžbina</th><th class="n">Iznos</th><th>Poslato</th><th></th></tr></thead><tbody>${L.map(i=>`<tr><td class="m"><b>${esc(i.broj)}</b></td><td>${i.tip==="P"?'<span class="pill">Predračun</span>':'<span class="pill acc">Račun</span>'}</td><td class="m">${fd(i.datum)}</td><td>${flag(i.drzava)}${esc(i.kupac)}</td><td class="m">${esc(i.porudzbina)}</td><td class="n">${eur(i.ukupno)}</td><td>${i.poslato?`<span class="pill ok">✓ ${fd(i.poslatoAt)}</span>`:i.greska?`<span class="pill bad" title="${esc(i.greska)}">greška</span>`:'<span class="pill warn">ne</span>'}</td><td><div class="row" style="flex-wrap:nowrap"><a class="btn s" href="/d/${esc(i.token)}" target="_blank" rel="noopener">PDF</a><button class="btn s" data-act="sendInv" data-id="${esc(i.id)}">✉ ${i.poslato?"Ponovo":"Pošalji"}</button><button class="btn s" data-act="regen" data-id="${esc(i.id)}" title="Ponovo napravi PDF sa trenutnim podacima firme (broj ostaje)">↻ PDF</button></div></td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">Još nema izdatih dokumenata.</div>'}
+  <p class="note">Napomena na računu: „Obrnuta davčna obveznost – 46. člen ZDDV-1” za EU firme van Slovenije, „Izvoz – 52. člen ZDDV-1” van EU. Ovo neka potvrdi vaš knjigovođa, posebno za kupce bez ID za DDV.</p></div>`;
+}
+
+/* ---------- Podešavanja ---------- */
+function vPodesavanja(){
+  const f=firma(), st=S.status||{};
+  const F=(k,l,ph,t)=>`<label class="f">${esc(l)}<input data-fk="${k}" ${t?`type="${t}"`:""} value="${esc(f[k]??"")}" placeholder="${esc(ph||"")}"></label>`;
+  const q=new URLSearchParams(location.search);
+  return `<div class="head"><div><h1>Podešavanja</h1><p>Veze sa sajtovima, Gmail i podaci firme za račune.</p></div></div>
+  ${q.get("gmail")==="ok"?`<div class="panel" style="box-shadow:inset 4px 0 0 var(--ok)">✓ Gmail povezan: <b>${esc(q.get("e")||"")}</b></div>`:q.get("gmail")==="err"?`<div class="panel" style="box-shadow:inset 4px 0 0 var(--bad)">Gmail nije povezan: ${esc(q.get("m")||"")}</div>`:""}
+  <div class="panel"><div class="row" style="justify-content:space-between"><h3 style="margin:0">WooCommerce sajtovi</h3><div class="row"><button class="btn" data-act="wooTest">Proveri vezu</button><button class="btn p" data-act="sync">↻ Osveži sada</button></div></div>
+  ${sites().length?`<div class="tw" style="margin-top:10px"><table><thead><tr><th>Sajt</th><th>Adresa</th><th>Poslednja provera</th><th>Stanje</th></tr></thead><tbody>${sites().map(s=>`<tr><td><b>${esc(s.naziv)}</b></td><td class="sub">${esc(s.url)}</td><td class="m">${s.stanje.ordersRun?fd(s.stanje.ordersRun)+" "+ft(s.stanje.ordersRun):"—"}</td><td>${s.stanje.greska?`<span class="pill bad">${esc(s.stanje.greska.slice(0,120))}</span>`:s.stanje.ordersRun?'<span class="pill ok">Radi</span>':'<span class="pill">Čeka prvu proveru</span>'}</td></tr>`).join("")}</tbody></table></div>`:'<p class="sub">Nijedan sajt još nije povezan. Na serveru: <code>bash /opt/gardex-dashboard/deploy/rp-woo-key.sh</code> (jednom za svaki sajt).</p>'}
+  <p class="note" id="wooRes"></p></div>
+  <div class="panel"><h3>Gmail za slanje računa</h3>${st.gmail?`<p>✓ Povezan: <b>${esc(st.gmailEmail)}</b></p><button class="btn" data-act="gDisc">Isključi</button>`:st.gmailConfigured?`<p class="sub">Povežite <b>klimaplin26@gmail.com</b>. Google će pitati za dozvolu slanja mejlova.</p><a class="btn p" href="/api/google/connect">Poveži Gmail</a>`:'<p class="sub">Google pristup još nije podešen na serveru.</p>'}</div>
+  <div class="panel"><h3>Podaci firme (na računu)</h3><div class="fg">
+   ${F("naziv","Naziv firme")}${F("adresa","Adresa")}${F("posta","Pošta i mesto")}${F("drzava","Država")}
+   ${F("maticna","Matična številka")}${F("ddvId","ID za DDV","SI21702667")}${F("iban","IBAN","SI56 …")}${F("swift","BIC / SWIFT")}${F("banka","Banka")}
+   ${F("email","Email")}${F("telefon","Telefon")}${F("sajt","Sajt")}${F("direktor","Račun izdaje (ime)")}${F("brand","Naziv na vrhu računa")}</div>
+   <h3 style="margin-top:18px">Numeracija i plaćanje</h3><div class="fg">
+   ${F("godina","Godina u broju računa","2027","number")}${F("sledeciR","Prvi broj računa (ako brojač još nije počeo)","1","number")}${F("sledeciP","Prvi broj predračuna","1","number")}${F("prefiks","Prefiks (opciono)","npr. RP-")}${F("rokDana","Rok plaćanja (dana)","8","number")}
+   <label class="f">Fakturisanje<select data-fk="netoUvek"><option value="1" ${f.netoUvek!==false?"selected":""}>Uvek neto (0 % DDV)</option><option value="0" ${f.netoUvek===false?"selected":""}>Kako je obračunao sajt</option></select></label></div>
+   <label class="f" style="margin-top:12px">Dodatna napomena na računu<textarea data-fk="napomena" rows="2">${esc(f.napomena||"")}</textarea></label>
+   <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn p" data-act="saveF">Sačuvaj podatke firme</button></div>
+   <p class="note">Brojevi: račun ${esc(f.prefiks||"")}${esc(f.godina||"")}-1, 2, 3… predračun ${esc(f.prefiks||"")}P-${esc(f.godina||"")}-1… Kad se izda prvi dokument, brojač ide sam.</p></div>`;
+}
+
+/* ---------- grafikon ---------- */
+let ro=null;
+function chart(){
+  const el=$("#ch");if(!el)return;const data=JSON.parse($("#ks").textContent);
+  const draw=()=>{const W=el.clientWidth,H=el.clientHeight;if(!W)return;const Lm=W<520?40:56,R=6,T=8,B=22,iw=W-Lm-R,ih=H-T-B;
+    const mx=Math.max(1,...data.map(d=>d[1]));const e=Math.pow(10,Math.floor(Math.log10(mx/4)));const st=e*([1,2,5,10].find(f=>f*e>=mx/4)||10);const top=Math.ceil(mx/st)*st;const bw=iw/data.length;
+    let s=`<svg viewBox="0 0 ${W} ${H}">`;
+    for(let v=0;v<=top;v+=st){const y=T+ih-v/top*ih;s+=`<line x1="${Lm}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${Lm-6}" y="${y+4}" text-anchor="end">${v>=1000?(v/1000)+"k":v}</text>`;}
+    const ev=W<520?7:5;
+    data.forEach(([k,v],i)=>{const h=v/top*ih,x=Lm+i*bw;s+=`<rect x="${x+bw*.15}" y="${T+ih-h}" width="${bw*.7}" height="${h}" rx="2" fill="var(--accent)" opacity="${i===data.length-1?1:.75}"/><rect class="hit" data-i="${i}" x="${x}" y="${T}" width="${bw}" height="${ih}" fill="transparent"/>`;
+      if(i%ev===0||i===data.length-1)s+=`<text x="${x+bw/2}" y="${H-5}" text-anchor="middle">${k.slice(8)}.${k.slice(5,7)}.</text>`;});
+    el.innerHTML=s+`</svg><div class="tip"></div>`;};
+  draw();if(ro)ro.disconnect();ro=new ResizeObserver(draw);ro.observe(el);
+  el.onmousemove=e=>{const t=e.target.closest(".hit"),tip=el.querySelector(".tip");if(!t){tip.style.opacity=0;return;}const d=data[+t.dataset.i];tip.textContent=d[0].slice(8)+"."+d[0].slice(5,7)+".: "+eur(d[1]);tip.style.opacity=1;const b=el.getBoundingClientRect();tip.style.left=Math.max(0,Math.min(e.clientX-b.left+10,b.width-tip.offsetWidth))+"px";tip.style.top=Math.max(0,e.clientY-b.top-34)+"px";};
+  el.onmouseleave=()=>{const t=el.querySelector(".tip");if(t)t.style.opacity=0;};
+}
+
+/* ---------- ruter ---------- */
+const V={pregled:vPregled,porudzbine:vPorudzbine,kupci:vKupci,proizvodi:vProizvodi,racuni:vRacuni,podesavanja:vPodesavanja};
+function badges(){
+  const b=(id,n,w)=>{$(id).innerHTML=n?`<span class="badge${w?" w":""}">${n}</span>`:"";};
+  b("#b-por",S.orders.filter(noInv).length,1);b("#b-lag",lowStock().length,1);b("#b-rac",S.invoices.filter(i=>!i.poslato).length,1);
+  b("#b-pod",(!S.status||!S.status.woo||!S.status.gmail||!firma().iban)?"!":0,1);
+  const sync=S.settings.sync||{};const w=sync.woo;$("#sf").innerHTML=w?`Sajtovi: ${w.status==="ok"?"✓":"⚠"} ${fd(w.lastRun)} ${ft(w.lastRun)}`:"";
+}
+let lastHtml="";
+function render(soft){
+  const v=(location.hash||"#pregled").slice(1);const fn=V[v]||vPregled;
+  document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("on",a.getAttribute("href")==="#"+(V[v]?v:"pregled")));
+  const a=document.activeElement;
+  if(soft&&a&&a.closest&&a.closest("main")&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.id!=="fSite"&&a.id!=="fSt"){badges();return;} // ne prekidaj kucanje
+  const html=fn();if(html!==lastHtml){$("#main").innerHTML=html;lastHtml=html;chart();}
+  badges();
+}
+addEventListener("hashchange",()=>{lastHtml="";render();window.scrollTo(0,0);});
+
+/* ---------- akcije ---------- */
+async function busy(btn,fn){if(btn)btn.disabled=true;try{await fn();}catch(e){toast(e.message);}finally{if(btn)btn.disabled=false;}}
+document.addEventListener("click",async e=>{
+  const t=e.target.closest("[data-act]");if(!t)return;
+  const a=t.dataset.act,id=t.dataset.id;
+  if(a==="close")return closeModal();
+  if(a==="order")return orderModal(id);
+  if(a==="pSite"){pSite=t.dataset.k;lastHtml="";return render();}
+  if(a==="fInv"){fInv=t.dataset.k;lastHtml="";return render();}
+  if(a==="sync")return busy(t,async()=>{toast("Povlačim porudžbine i proizvode sa sajtova…");const r=await fetch("/api/rp/sync",{method:"POST",credentials:"same-origin",headers:{"X-Gardex":"1"}}).then(r=>r.json());toast(r.ok?`✓ Nove porudžbine: ${r.porudzbine.nove.length} · proizvoda: ${r.proizvodi.proizvoda}`:"⚠ "+(r.porudzbine&&r.porudzbine.error||r.proizvodi&&r.proizvodi.error||r.error||"greška"));loadStatus();});
+  if(a==="wooTest")return busy(t,async()=>{const r=await fetch("/api/rp/woo/test",{credentials:"same-origin"}).then(r=>r.json());$("#wooRes").innerHTML=r.sajtovi?r.sajtovi.map(s=>`${s.ok?"✓":"✗"} <b>${esc(s.sajt)}</b> – ${esc(s.ok?"poslednja porudžbina "+s.poslednjaPorudzbina:s.greska)}`).join("<br>"):esc(r.error||"");});
+  if(a==="issue")return busy(t,async()=>{const send=t.dataset.tip==="racun"?!!($("#sendNow")&&$("#sendNow").checked):false;const r=await api("POST",`/api/rp/order/${encodeURIComponent(id)}/${t.dataset.tip}`,{send});const st=$("#docSt");const msg=`✓ ${t.dataset.tip==="racun"?"Račun":"Predračun"} ${r.broj} je napravljen.`+(r.sent?(r.sent.ok?" Poslat na "+r.sent.to+".":" Slanje nije uspelo: "+r.sent.error):"");if(st)st.textContent=msg;toast(msg);window.open(r.link,"_blank","noopener");setTimeout(()=>orderModal(id),600);});
+  if(a==="sendInv")return busy(t,async()=>{const inv=S.invoices.find(x=>x.id===id);const to=prompt("Pošalji na email:",inv&&(inv.poslatoNa||inv.email)||"");if(!to)return;const r=await api("POST",`/api/rp/invoice/${encodeURIComponent(id)}/send`,{to});toast("✓ Poslato na "+r.to);});
+  if(a==="regen")return busy(t,async()=>{await api("POST",`/api/rp/invoice/${encodeURIComponent(id)}/regen`,{});toast("✓ PDF je ponovo napravljen");});
+  if(a==="setSt")return busy(t,async()=>{const r=await api("POST",`/api/rp/order/${encodeURIComponent(id)}/status`,{status:$("#newSt").value,note:$("#stNote").value.trim()});toast("✓ Status na sajtu: "+(ST[r.status]||[r.status])[0]);closeModal();});
+  if(a==="saveP")return busy(t,async()=>{const tr=t.closest("tr"),b={};tr.querySelectorAll("input[data-f]").forEach(i=>{if(i.classList.contains("ch")||i.dataset.f!=="lager"||i.value!=="")b[i.dataset.f]=i.value.trim();});
+    if(b.cena!==undefined&&!(num(b.cena)>0))throw new Error("Cena mora biti veća od 0");
+    await api("POST",`/api/rp/product/${encodeURIComponent(id)}${t.dataset.v?"/var/"+t.dataset.v:""}`,b);toast("✓ Sačuvano na sajtu");tr.querySelectorAll("input.ch").forEach(i=>i.classList.remove("ch"));});
+  if(a==="saveF")return busy(t,async()=>{const d={};document.querySelectorAll("[data-fk]").forEach(i=>{const k=i.dataset.fk;let v=i.value.trim();if(["godina","sledeciR","sledeciP","rokDana"].includes(k))v=Math.max(0,Math.round(num(v)));if(k==="netoUvek")v=v==="1";d[k]=v;});await db.doc("settings/firma").set(d,{merge:true});toast("✓ Podaci firme sačuvani");});
+  if(a==="gDisc")return busy(t,async()=>{if(!confirm("Isključiti Gmail? Računi se neće slati mejlom dok ga ponovo ne povežete."))return;await api("POST","/api/google/disconnect",{});loadStatus();});
+  if(a==="csv"){const m={};S.orders.forEach(o=>{const k=(o.ddvId||o.email||o.kupac).toLowerCase();m[k]=m[k]||[o.kupac,o.drzava,o.ddvId||"",o.email,o.telefon||"",o.adresa,o.mesto];});const rows=[["Kupac","Država","ID za DDV","Email","Telefon","Adresa","Mesto"],...Object.values(m)];const csv=rows.map(r=>r.map(x=>'"'+String(x??"").replace(/"/g,'""')+'"').join(";")).join("\n");(await claude.use("downloads")).save({filename:"kupci-refrigerantpro.csv",data:csv,mimeType:"text/csv"});}
+});
+document.addEventListener("input",e=>{const t=e.target;if(t.classList&&t.classList.contains("pr"))t.classList.add("ch");if(t.id==="fQ"){fQ=t.value;clearTimeout(window._q);window._q=setTimeout(()=>{lastHtml="";render();const i=$("#fQ");if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},300);}});
+document.addEventListener("change",e=>{const t=e.target;if(t.id==="fSite"){fSite=t.value;lastHtml="";render();}if(t.id==="fSt"){fSt=t.value;lastHtml="";render();}});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal();});
+render();
+})();
+</script>
+</body>
+</html>

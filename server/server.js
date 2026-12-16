@@ -32,6 +32,9 @@ const auth = new Auth(store);
 const mcp = new McpClient({ url: process.env.AMCP_URL, apiKey: process.env.AMCP_API_KEY,
   authHeader: process.env.AMCP_AUTH_HEADER || "X-API-Key", authPrefix: process.env.AMCP_AUTH_PREFIX !== undefined ? (process.env.AMCP_AUTH_PREFIX.trim() ? process.env.AMCP_AUTH_PREFIX.trim() + " " : "") : "" });
 const agentMcp = createAgentMcp(store);
+const GX = APPCFG.name === "gardex";
+const PUBURL = (process.env.PUBLIC_URL || (process.env.DASHBOARD_DOMAIN ? "https://" + process.env.DASHBOARD_DOMAIN : "")).replace(/\/$/, "");
+let rp = null; // REFRIGERANT PRO (pravi se kad postoji gmail, dole)
 const pg = APPCFG.name === "planetglobal" ? require("./pg").create({ store, auth, Auth, readBody, send, fail, storeErr: (...a) => storeErr(...a) }) : null;
 
 if (!AGENT_SECRET || AGENT_SECRET.length < 24) console.warn("UPOZORENJE: AGENT_MCP_SECRET nije podešen (min 24 znaka) – MCP za agente je isključen.");
@@ -238,6 +241,7 @@ async function route(req, res) {
 
   if (p === "/api/me" && m === "GET") {
     if (pg) return send(res, 200, { ...user, app: APPCFG.name, driver: !!user.perms.driver, ...pg.status(user) });
+    if (rp) return send(res, 200, { ...user, app: APPCFG.name, ...rp.status() });
     return send(res, 200, { ...user, mcp: mcp.configured, whatsapp: wa.connected(), woo: woo.configured(), minimaxApi: mxd.configured, ai: agentAi.enabled() || claude.configured(), aiAuto: agentAi.configured(), aiDirect: claude.configured() });
   }
   if (p === "/api/me/password" && m === "POST") {
@@ -281,6 +285,8 @@ async function route(req, res) {
     return;
   }
   if (pg && p.startsWith("/api/pg/")) return pg.route(req, res, p, m, user, url);
+  if (rp && p.startsWith("/api/rp/")) return rp.route(req, res, p, m, user, url);
+  if (rp && !p.startsWith("/api/admin/") && !p.startsWith("/api/google/")) return fail(res, 404, "not_found", "Nepoznata ruta");
   if (p === "/api/woo/sync" && m === "POST") {
     if (!Auth.canDoc(user, "orders", "x", "w")) return fail(res, 403, "permission_denied", "Nemaš pravo");
     return send(res, 200, await woo.sync(user.email));
@@ -526,12 +532,13 @@ const woo = createWoo(store, mxd, gmail);
 const wa = createWhatsApp({ store, dataDir: DATA_DIR });
 const ponude = createPonude({ store, gmail, mx: mxd, publicUrl: (process.env.PUBLIC_URL || (process.env.DASHBOARD_DOMAIN ? "https://" + process.env.DASHBOARD_DOMAIN : "")).replace(/\/$/, "") });
 const ocene = createOcene({ store, gmail });
-if (APPCFG.name !== "planetglobal") {
+if (APPCFG.name === "refrigerantpro") { rp = require("./rp").create({ store, gmail, readBody, send, fail, publicUrl: PUBURL, dataDir: DATA_DIR }); rp.start(); }
+if (GX) {
   const ocRun = () => ocene.sync().then(r => { if (r.sajt?.nove || r.google?.nove) console.log("Ocene:", JSON.stringify(r)); else if (r.sajt && !r.sajt.ok) console.error("Ocene:", r.sajt.error); }).catch(e => console.error("Ocene:", e.message));
   setTimeout(ocRun, 40 * 1000); setInterval(ocRun, 10 * 60 * 1000);
 }
-setInterval(() => wa.flush().catch(e => console.error("WA:", e.message)), 15 * 1000);
-if (woo.configured()) {
+if (GX) setInterval(() => wa.flush().catch(e => console.error("WA:", e.message)), 15 * 1000);
+if (GX && woo.configured()) {
   const wooRun = () => woo.sync().then(r => { if (r.nove?.length || r.nazadNaSajt?.length) console.log("Woo:", JSON.stringify(r)); else if (!r.ok) console.error("Woo:", r.error); }).catch(e => console.error("Woo:", e.message));
   setTimeout(wooRun, 20 * 1000); setInterval(wooRun, 5 * 60 * 1000);
 }

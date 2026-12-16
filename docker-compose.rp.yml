@@ -1,0 +1,19 @@
+# REFRIGERANT PRO dashboard: isti kod kao Gardex, druga stranica (apps/refrigerantpro) i druga baza (data-rp).
+name: refrigerantpro
+services:
+  rp:
+    build: .
+    container_name: refrigerantpro-dashboard
+    restart: unless-stopped
+    env_file: .env.rp
+    environment:
+      APP: refrigerantpro
+    volumes:
+      - ./data-rp:/data
+    networks:
+      - amcp
+
+networks:
+  amcp:
+    external: true
+    name: ${AMCP_NETWORK:-anythingmcp_default}
