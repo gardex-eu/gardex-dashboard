@@ -22,7 +22,7 @@ function createGmail({ dataDir, publicUrl }) {
     const st = crypto.randomBytes(24).toString("hex");
     for (const [k, v] of states) if (v.exp < Date.now()) states.delete(k);
     states.set(st, { who, exp: Date.now() + 10 * 60000 });
-    const q = new URLSearchParams({ client_id: ID, redirect_uri: redirect(), response_type: "code", scope: SCOPES, access_type: "offline", prompt: "consent", login_hint: E.GMAIL_ADDRESS || "gardex@rene-group.com", state: st });
+    const q = new URLSearchParams({ client_id: ID, redirect_uri: redirect(), response_type: "code", scope: SCOPES, access_type: "offline", prompt: "select_account consent", login_hint: E.GMAIL_ADDRESS || "gardex@rene-group.com", state: st });
     return "https://accounts.google.com/o/oauth2/v2/auth?" + q;
   }
   async function callback(url) {
