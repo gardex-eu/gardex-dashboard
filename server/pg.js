@@ -261,6 +261,8 @@ function create({ store, auth, Auth, readBody, send, fail }) {
         mime = [...head, `Content-Type: multipart/mixed; boundary="${bd}"`, "", ...parts.map(p => `--${bd}\r\n${p}`), `--${bd}--`, ""].join("\r\n");
       }
       const r = await gfetch("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media", { method: "POST", headers: { "content-type": "message/rfc822" }, body: mime });
+      // dnevnik poslatih mejlova: kome, naslov i imena priloga (da se vidi da li je CMR otišao)
+      try { store.write([{ op: "add", path: "maillog", data: { at: new Date().toISOString(), to: to.join(", "), cc: cc.join(", "), subject: String(a.subject || "").slice(0, 200), prilozi: (Array.isArray(a.attachments) ? a.attachments : []).map(x => String(x.filename || "prilog")), gmailId: r.id } }], "gmail"); } catch (_) {}
       return { payload: { id: r.id, threadId: r.threadId } };
     },
   };

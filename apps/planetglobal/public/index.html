@@ -996,7 +996,7 @@ function viewPosao(id) {
   return `<div class="top"><h1>${esc(j.no)} · ${esc(j.from?.city)} → ${esc(j.to?.city)}</h1><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="#logistika" style="text-decoration:none">← Logistika</a><button id="mail">Pošalji emailom</button><button class="pri" id="pdf">Preuzmi PDF</button></div></div>${j.trackToken ? `<div class="card" style="margin-bottom:16px;padding:14px 18px"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><b style="margin-right:6px">Prevoznik preko linka:</b>${trackCell(j)}${j.carrierDocsUrl ? `<a class="btn" style="min-height:34px;padding:5px 10px;font-size:13px;text-decoration:none" href="${esc(j.carrierDocsUrl)}" target="_blank" rel="noopener">📁 Folder na Drive-u</a>` : ''}</div></div>` : ''}
   <div class="figs"><div><span>Od klijenta</span><div class="fig-n">${eur(j.price)}</div></div><div><span>Prevozniku</span><div class="fig-n" id="fs">${N(j.sellPrice) ? eur(j.sellPrice) : '—'}</div></div><div><span>Profit</span><div class="fig-n ${p != null && p < 0 ? 'hot' : ''}" id="fp">${p == null ? '—' : eur(p)}</div></div><div><span>CUT</span><div class="fig-n" id="fc">${N(j.cut) ? eur(j.cut) : '—'}</div></div><div><span>Profit posle CUT</span><div class="fig-n" id="fpc">${p == null ? '—' : eur(p - N(j.cut))}</div></div><div><span>Status</span><div><select id="st" style="margin-top:6px">${Object.entries(ST).map(([k, v]) => `<option value="${k}" ${stOf(j) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div></div>
   <div class="ed"><div class="card"><div class="fg" id="jf">${JF.map(f => f[0] === 'h' ? `<h3 class="w">${esc(f[1])}</h3>` : fieldHTML(f, j, false)).join('')}</div>
-  <div class="act"><button id="rmj" style="margin-right:auto">Obriši posao</button>${j.invoiceNo ? `<button id="pinvs">${j.invoiceSent ? 'Račun ' + esc(j.invoiceNo) + ' · poslat ✓' : 'Pošalji račun ' + esc(j.invoiceNo)}</button>` : `<button class="pri" id="pinv">Napravi račun (Minimax)</button>`}<button id="oform">Izmeni podatke klijentskog naloga</button></div>${docsBox('jobs', j, [['Primljeni nalozi', 'Primljeni nalog'], ['Dobavnice-CMR', 'CMR / POD']], true)}${(j.statusLog || []).length ? `<div style="margin-top:14px"><h3 style="margin:0 0 6px;font-size:15px;color:var(--gold)">Istorija statusa</h3>${[...j.statusLog].reverse().map(l => `<p style="margin:0 0 4px"><b>${esc(ST[l.status] || l.status)}</b> · ${esc(fd(l.date.slice(0, 10)) + ' ' + l.date.slice(11, 16))} · ${esc(l.source)}${l.note ? `<small>${esc(l.note)}</small>` : ''}</p>`).join('')}</div>` : ''}</div>
+  <div class="act"><button id="rmj" style="margin-right:auto">Obriši posao</button>${j.invoiceNo ? `<button id="pinvs">${j.invoiceSent ? 'Račun ' + esc(j.invoiceNo) + ' · poslat ✓' : 'Pošalji račun ' + esc(j.invoiceNo)}</button>${cmrMissing(j) ? `<button class="pri" id="pcmrs">${cmrAtts(j).length ? 'Pošalji CMR klijentu' : 'CMR nedostaje'}</button>` : ''}` : `<button class="pri" id="pinv">Napravi račun (Minimax)</button>`}<button id="oform">Izmeni podatke klijentskog naloga</button></div>${docsBox('jobs', j, [['Primljeni nalozi', 'Primljeni nalog'], ['Dobavnice-CMR', 'CMR / POD']], true)}${(j.statusLog || []).length ? `<div style="margin-top:14px"><h3 style="margin:0 0 6px;font-size:15px;color:var(--gold)">Istorija statusa</h3>${[...j.statusLog].reverse().map(l => `<p style="margin:0 0 4px"><b>${esc(ST[l.status] || l.status)}</b> · ${esc(fd(l.date.slice(0, 10)) + ' ' + l.date.slice(11, 16))} · ${esc(l.source)}${l.note ? `<small>${esc(l.note)}</small>` : ''}</p>`).join('')}</div>` : ''}</div>
   <div class="pv" id="pv">${docHTML(j)}</div></div>`;
 }
 function bindPosao(j) {
@@ -1012,6 +1012,7 @@ function bindPosao(j) {
   $('#oform').onclick = () => openForm(j, 'job', false);
   $('#pinv') && ($('#pinv').onclick = () => openInvoice('jobs', j.id));
   $('#pinvs') && ($('#pinvs').onclick = () => sendInvoice('jobs', j.id));
+  $('#pcmrs') && ($('#pcmrs').onclick = () => sendCmr('jobs', j.id));
   $('#rmj').onclick = e => { if (e.target.dataset.sure) { location.hash = 'logistika'; delUndo('jobs', j.id); } else { e.target.dataset.sure = 1; e.target.textContent = 'Sigurno obrisati?'; } };
   $('#pdf').onclick = async e => {
     const o = live(); const b = e.target; b.disabled = true; b.textContent = 'Pravim PDF…';
@@ -1811,7 +1812,7 @@ function mailDialog({title, to, cc = '', subject, body, pdf, pdfName, done, extr
     if (!tos.length || ![...tos, ...ccs].every(mailOk)) return toast('Proverite email adrese.');
     const b = e.target; b.disabled = true; $('#mst').innerHTML = '<span class="spin"></span>Šaljem…';
     const driveAtts = extra.filter((a, i) => document.querySelector(`[data-xatt="${i}"]`)?.checked);
-    try { await sendMail({to: tos, cc: ccs, subject: $('#msj').value, body: $('#mb').value, pdfBlob: pdf ? await pdf() : null, pdfName, driveAtts}); hideOv(); toast('Poslato na ' + tos.join(', ')); done?.(tos.join(', ')); }
+    try { await sendMail({to: tos, cc: ccs, subject: $('#msj').value, body: $('#mb').value, pdfBlob: pdf ? await pdf() : null, pdfName, driveAtts}); hideOv(); toast('Poslato na ' + tos.join(', ') + (driveAtts.length ? ' · prilozi: ' + driveAtts.length + ' CMR' : '')); done?.(tos.join(', '), driveAtts); }
     catch (er) { b.disabled = false; $('#mst').textContent = gmErr(er) + (['server_unavailable', 'upstream_error'].includes(er?.code) ? ' Proverite u Gmailu (Poslato) pre ponovnog slanja.' : ''); }
   };
 }
@@ -1925,7 +1926,7 @@ const btnS = 'min-height:34px;padding:5px 10px;font-size:13px';
 const invReady = (col, o) => col === 'trips' ? !!o.cmrReceived : ['istovareno', 'pod', 'zatvoreno'].includes(stOf(o)) || !!o.cmrReceived || (o.files || []).some(f => f.folder === 'Dobavnice-CMR');
 function invBtn(col, o) {
   const f = [...(o.files || [])].reverse().find(x => x.folder === 'Racuni');
-  if (o.invoiceNo) return `${f?.url ? `<a class="btn" style="${btnS};text-decoration:none;display:inline-block" href="${esc(f.url)}" target="_blank" rel="noopener">Račun ${esc(o.invoiceNo)}</a>` : `<span class="pill ok">Račun ${esc(o.invoiceNo)}</span>`} <button style="${btnS}" data-invsend="${col}:${esc(o.id)}">${o.invoiceSent ? 'Poslat ✓' : 'Pošalji'}</button>`;
+  if (o.invoiceNo) return `${f?.url ? `<a class="btn" style="${btnS};text-decoration:none;display:inline-block" href="${esc(f.url)}" target="_blank" rel="noopener">Račun ${esc(o.invoiceNo)}</a>` : `<span class="pill ok">Račun ${esc(o.invoiceNo)}</span>`} <button style="${btnS}" data-invsend="${col}:${esc(o.id)}">${o.invoiceSent ? 'Poslat ✓' : 'Pošalji'}</button>${cmrMissing(o) ? (cmrAtts(o).length ? ` <button class="pri" style="${btnS}" data-cmrsend="${col}:${esc(o.id)}" title="Račun je poslat bez CMR-a">Pošalji CMR</button>` : ` <span class="pill" style="background:#5a3a10;color:#f3c77a" title="Račun je poslat bez CMR-a, a CMR još nije sačuvan">CMR nedostaje</span>`) : ''}`;
   if (invReady(col, o)) return `<button class="pri" style="${btnS}" data-inv="${col}:${esc(o.id)}">Napravi račun</button>`;
   return `<span class="pill" style="opacity:.55" title="${col === 'trips' ? 'Potrebni su nalog i CMR' : 'Potreban je CMR/POD ili status Istovareno'}">Račun —</span>`;
 }
@@ -2092,9 +2093,28 @@ ${S.meta.remSender || 'Dusan Renovčević'}
 PLANET GLOBAL d.o.o. · invoiceplanetglobal@gmail.com`;
   mailDialog({title: `Pošalji račun ${o.invoiceNo}`, to: o.client?.email || '', subject: `Račun / Invoice ${o.invoiceNo} – PLANET GLOBAL d.o.o.${o.orderNo ? ' – order ' + o.orderNo : ''}`, body,
     pdf: f ? async () => f : null, pdfName: f?.name || `Racun ${o.invoiceNo}.pdf`, extra: cmrs,
-    done: async to => { const x = clone(S[col].find(y => y.id === id)); x.invoiceSent = today(); x.invoiceSentTo = to; await put(col, x); }});
+    done: async (to, atts) => { const x = clone(S[col].find(y => y.id === id)); x.invoiceSent = today(); x.invoiceSentTo = to; x.invoiceCmr = (atts || []).map(a => a.name); if (x.invoiceCmr.length) x.cmrSentAt = today(); await put(col, x); }});
+  if (!cmrs.length && $('#mst')) $('#mst').insertAdjacentHTML('beforebegin', `<p class="note" style="color:#E0A33A;font-weight:600">⚠ Uz ovaj ${col === 'trips' ? 'turu' : 'posao'} nije sačuvan nijedan CMR / POD fajl, pa ide samo račun. Dodajte CMR (Dokumenti na Drive-u → + CMR) pa pošaljite, ili ga pošaljite kasnije dugmetom „Pošalji CMR”.</p>`);
   if (!f) $('#mst') && ($('#mst').insertAdjacentHTML('beforebegin', `<label class="f" style="margin-top:8px">PDF računa (izaberite fajl)<input type="file" id="ivpick" accept="application/pdf"></label>`), $('#ivpick').onchange = e => { const pf = e.target.files[0]; if (pf) { invBlobs[id] = pf; sendInvoice(col, id); } });
 }
+
+// CMR / POD naknadno (račun je otišao bez CMR-a)
+function sendCmr(col, id) {
+  const o = S[col].find(x => x.id === id); if (!o) return;
+  const cmrs = cmrAtts(o);
+  if (!cmrs.length) return toast('Uz ovaj nalog još nema sačuvanog CMR / POD fajla na Drive-u.');
+  const body = `Spoštovani / Dear Sir or Madam,
+
+v prilogi vam pošiljamo CMR / POD za prevoz ${o.from?.city || ''} → ${o.to?.city || ''}${o.orderNo ? ' (vaš nalog ' + o.orderNo + ')' : ''}${o.invoiceNo ? ', račun št. ' + o.invoiceNo : ''}.
+Please find attached the CMR / POD for transport ${o.from?.city || ''} → ${o.to?.city || ''}${o.orderNo ? ' (your order ' + o.orderNo + ')' : ''}${o.invoiceNo ? ', invoice no. ' + o.invoiceNo : ''}.
+
+Lep pozdrav / Best regards,
+${S.meta.remSender || 'Dusan Renovčević'}
+PLANET GLOBAL d.o.o. · invoiceplanetglobal@gmail.com`;
+  mailDialog({title: 'Pošalji CMR / POD' + (o.invoiceNo ? ' uz račun ' + o.invoiceNo : ''), to: o.invoiceSentTo || o.client?.email || '', subject: `CMR / POD${o.invoiceNo ? ' – račun / invoice ' + o.invoiceNo : ''} – PLANET GLOBAL d.o.o.${o.orderNo ? ' – order ' + o.orderNo : ''}`, body, extra: cmrs,
+    done: async (to, atts) => { if (!(atts || []).length) return; const x = clone(S[col].find(y => y.id === id)); x.cmrSentAt = today(); x.cmrSentTo = to; x.invoiceCmr = [...new Set([...(x.invoiceCmr || []), ...atts.map(a => a.name)])]; await put(col, x); }});
+}
+const cmrMissing = o => !!o.invoiceSent && !(o.invoiceCmr || []).length && !o.cmrSentAt;
 
 /* ---------- CMR / POD for fleet trips ---------- */
 function docBtn(t, folder, label) {
@@ -2422,6 +2442,7 @@ function render() {
   app.querySelectorAll('[data-wp]').forEach(c => c.onchange = () => { const j = S.jobs.find(x => x.id === c.dataset.wp); j.carrierPaid = c.checked; put('jobs', j); });
   app.querySelectorAll('[data-inv]').forEach(b => b.onclick = e => { e.stopPropagation(); const [c, id] = b.dataset.inv.split(':'); openInvoice(c, id); });
   app.querySelectorAll('[data-invsend]').forEach(b => b.onclick = e => { e.stopPropagation(); const [c, id] = b.dataset.invsend.split(':'); sendInvoice(c, id); });
+  app.querySelectorAll('[data-cmrsend]').forEach(b => b.onclick = e => { e.stopPropagation(); const [c, id] = b.dataset.cmrsend.split(':'); sendCmr(c, id); });
   app.querySelectorAll('[data-del]').forEach(b => b.onclick = e => { e.stopPropagation(); if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Sigurno?'; setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Obriši'; }, 4000); return; } const [c, id] = b.dataset.del.split(':'); delUndo(c, id); });
   bindDrops();
   bindOdr(app);
