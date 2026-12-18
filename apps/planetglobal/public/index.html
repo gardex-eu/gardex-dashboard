@@ -565,13 +565,28 @@ function flotaGrid(list) {
 // kazne prevozniku (npr. −30 € kad CMR i račun ne stignu 24 h posle istovara): umanjuju iznos za prevoznika, povećavaju profit
 const pen = j => N(j.carrierPenalty) || (j.penalties || []).reduce((a, x) => a + N(x.amount), 0);
 const carrierPay = j => Math.max(0, N(j.sellPrice) - pen(j));
+const dtm = iso => { const d = new Date(iso); return isNaN(d) ? '' : fd(d.toLocaleDateString('sv-SE')) + ' ' + d.toTimeString().slice(0, 5); };
+// vremenska linija prevoznika: kada je prijavio utovar/istovar i kada je otpremio CMR i račun (tačno vreme)
+function carrierTimeline(j) {
+  const t = j.track || {}, ev = [];
+  if (t.loadedAt) ev.push([t.loadedAt, 'Utovar', t.loadedAtReported && Math.abs(new Date(t.loadedAtReported) - new Date(t.loadedAt)) > 15 * 6e4 ? 'prijavljeno ' + dtm(t.loadedAtReported) : '']);
+  if (t.deliveredAt) ev.push([t.deliveredAt, 'Istovar', t.deliveredAtReported && Math.abs(new Date(t.deliveredAtReported) - new Date(t.deliveredAt)) > 15 * 6e4 ? 'prijavljeno ' + dtm(t.deliveredAtReported) : '']);
+  (t.cmr || []).forEach(f => ev.push([f.at, 'CMR otpremljen', f.orig || f.name, f.url]));
+  (t.invoice || []).forEach(f => ev.push([f.at, 'Račun prevoznika otpremljen', f.orig || f.name, f.url]));
+  (j.penalties || []).forEach(x => ev.push([x.at || x.date, 'Kazna −' + num(x.amount) + ' €', x.reason || '', x.cnUrl]));
+  if (j.invoiceSent) ev.push([j.invoiceSent + 'T12:00:00', 'Naš račun ' + (j.invoiceNo || '') + ' poslat klijentu', (j.invoiceCmr || []).length ? 'sa CMR' : 'bez CMR-a', '']);
+  if (!ev.length) return '';
+  ev.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const dl = t.deliveredAt ? new Date(new Date(t.deliveredAt).getTime() + 24 * 36e5) : null;
+  return `<div style="margin-top:14px"><h3 style="margin:0 0 6px;font-size:15px;color:var(--gold)">Prevoznik: vremena</h3>${ev.map(([at, what, note, url]) => `<p style="margin:0 0 4px"><b>${esc(what.startsWith('Naš račun') ? fd(String(at).slice(0, 10)) : dtm(at))}</b> · ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(what)} ↗</a>` : esc(what)}${note ? `<small>${esc(note)}</small>` : ''}</p>`).join('')}${dl ? `<p class="note" style="margin:4px 0 0">Rok za CMR i račun: ${esc(dtm(dl.toISOString()))} (24 h od istovara)</p>` : ''}</div>`;
+}
 function trackCell(j) {
   const t = j.track || {}, out = [], now = new Date();
   const b = (ok, txt) => `<span class="pill ${ok ? 'ok' : ''}" style="display:inline-block;margin:0 3px 3px 0">${ok ? '✓ ' : ''}${esc(txt)}</span>`;
   if (!j.trackToken) return '';
   out.push(b(!!t.loadedAt, t.loadedAt ? 'Utovar ' + fd(t.loadedAt.slice(0, 10)) + ' ' + new Date(t.loadedAt).toTimeString().slice(0, 5) : 'Utovar'));
   out.push(b(!!t.deliveredAt, t.deliveredAt ? 'Istovar ' + fd(t.deliveredAt.slice(0, 10)) + ' ' + new Date(t.deliveredAt).toTimeString().slice(0, 5) : 'Istovar'));
-  const fl = (list, label) => (list || []).length ? (list || []).map((f, i) => f.url ? `<a class="pill ok" style="display:inline-block;margin:0 3px 3px 0;text-decoration:none" href="${esc(f.url)}" target="_blank" rel="noopener" title="${esc(f.orig || f.name)} · ${esc(fd(String(f.at || '').slice(0, 10)))}">📄 ${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''} ↗</a>` : b(true, label)).join('') : b(false, label);
+  const fl = (list, label) => (list || []).length ? (list || []).map((f, i) => f.url ? `<a class="pill ok" style="display:inline-block;margin:0 3px 3px 0;text-decoration:none" href="${esc(f.url)}" target="_blank" rel="noopener" title="${esc(f.orig || f.name)} · otpremljeno ${esc(dtm(f.at))}">📄 ${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''} · ${esc(dtm(f.at))} ↗</a>` : b(true, label)).join('') : b(false, label);
   out.push(fl(t.cmr, 'CMR')); out.push(fl(t.invoice, 'Račun'));
   const late = [];
   if (!t.loadedAt && j.from?.date && j.from.date < today()) late.push('nema statusa utovara');
@@ -996,7 +1011,7 @@ function viewPosao(id) {
   return `<div class="top"><h1>${esc(j.no)} · ${esc(j.from?.city)} → ${esc(j.to?.city)}</h1><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="#logistika" style="text-decoration:none">← Logistika</a><button id="mail">Pošalji emailom</button><button class="pri" id="pdf">Preuzmi PDF</button></div></div>${j.trackToken ? `<div class="card" style="margin-bottom:16px;padding:14px 18px"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><b style="margin-right:6px">Prevoznik preko linka:</b>${trackCell(j)}${j.carrierDocsUrl ? `<a class="btn" style="min-height:34px;padding:5px 10px;font-size:13px;text-decoration:none" href="${esc(j.carrierDocsUrl)}" target="_blank" rel="noopener">📁 Folder na Drive-u</a>` : ''}</div></div>` : ''}
   <div class="figs"><div><span>Od klijenta</span><div class="fig-n">${eur(j.price)}</div></div><div><span>Prevozniku</span><div class="fig-n" id="fs">${N(j.sellPrice) ? eur(j.sellPrice) : '—'}</div></div><div><span>Profit</span><div class="fig-n ${p != null && p < 0 ? 'hot' : ''}" id="fp">${p == null ? '—' : eur(p)}</div></div><div><span>CUT</span><div class="fig-n" id="fc">${N(j.cut) ? eur(j.cut) : '—'}</div></div><div><span>Profit posle CUT</span><div class="fig-n" id="fpc">${p == null ? '—' : eur(p - N(j.cut))}</div></div><div><span>Status</span><div><select id="st" style="margin-top:6px">${Object.entries(ST).map(([k, v]) => `<option value="${k}" ${stOf(j) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div></div>
   <div class="ed"><div class="card"><div class="fg" id="jf">${JF.map(f => f[0] === 'h' ? `<h3 class="w">${esc(f[1])}</h3>` : fieldHTML(f, j, false)).join('')}</div>
-  <div class="act"><button id="rmj" style="margin-right:auto">Obriši posao</button>${j.invoiceNo ? `<button id="pinvs">${j.invoiceSent ? 'Račun ' + esc(j.invoiceNo) + ' · poslat ✓' : 'Pošalji račun ' + esc(j.invoiceNo)}</button>${cmrMissing(j) ? `<button class="pri" id="pcmrs">${cmrAtts(j).length ? 'Pošalji CMR klijentu' : 'CMR nedostaje'}</button>` : ''}` : `<button class="pri" id="pinv">Napravi račun (Minimax)</button>`}<button id="oform">Izmeni podatke klijentskog naloga</button></div>${docsBox('jobs', j, [['Primljeni nalozi', 'Primljeni nalog'], ['Dobavnice-CMR', 'CMR / POD']], true)}${(j.statusLog || []).length ? `<div style="margin-top:14px"><h3 style="margin:0 0 6px;font-size:15px;color:var(--gold)">Istorija statusa</h3>${[...j.statusLog].reverse().map(l => `<p style="margin:0 0 4px"><b>${esc(ST[l.status] || l.status)}</b> · ${esc(fd(l.date.slice(0, 10)) + ' ' + l.date.slice(11, 16))} · ${esc(l.source)}${l.note ? `<small>${esc(l.note)}</small>` : ''}</p>`).join('')}</div>` : ''}</div>
+  <div class="act"><button id="rmj" style="margin-right:auto">Obriši posao</button>${j.invoiceNo ? `<button id="pinvs">${j.invoiceSent ? 'Račun ' + esc(j.invoiceNo) + ' · poslat ✓' : 'Pošalji račun ' + esc(j.invoiceNo)}</button>${cmrMissing(j) ? `<button class="pri" id="pcmrs">${cmrAtts(j).length ? 'Pošalji CMR klijentu' : 'CMR nedostaje'}</button>` : ''}` : `<button class="pri" id="pinv">Napravi račun (Minimax)</button>`}<button id="oform">Izmeni podatke klijentskog naloga</button></div>${docsBox('jobs', j, [['Primljeni nalozi', 'Primljeni nalog'], ['Dobavnice-CMR', 'CMR / POD']], true)}${carrierTimeline(j)}${(j.statusLog || []).length ? `<div style="margin-top:14px"><h3 style="margin:0 0 6px;font-size:15px;color:var(--gold)">Istorija statusa</h3>${[...j.statusLog].reverse().map(l => `<p style="margin:0 0 4px"><b>${esc(ST[l.status] || l.status)}</b> · ${esc(fd(l.date.slice(0, 10)) + ' ' + l.date.slice(11, 16))} · ${esc(l.source)}${l.note ? `<small>${esc(l.note)}</small>` : ''}</p>`).join('')}</div>` : ''}</div>
   <div class="pv" id="pv">${docHTML(j)}</div></div>`;
 }
 function bindPosao(j) {
